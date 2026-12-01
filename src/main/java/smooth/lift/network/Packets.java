@@ -172,12 +172,9 @@ public final class Packets {
                 .decoder(SetLiftTonePacket::decode)
                 .consumerMainThread(SetLiftTonePacket::handle)
                 .add();
-        // 【1.46】三提示音独立子开关：客户端 -> 服务端
-        CHANNEL.messageBuilder(SetLiftToneSwitchPacket.class, nextId++, NetworkDirection.PLAY_TO_SERVER)
-                .encoder(SetLiftToneSwitchPacket::encode)
-                .decoder(SetLiftToneSwitchPacket::decode)
-                .consumerMainThread(SetLiftToneSwitchPacket::handle)
-                .add();
+        // 【1.40 修复·同步 1.20.4】原「三提示音维度子开关」包（SetLiftToneSwitchPacket）已删除：
+        //   界面不再改维度子开关，改为随 SetLiftTonePacket / ImportFolderLiftTonePacket 写逐竖井列的位；
+        //   维度子开关只由 /lifthelp 指令改。
         // 【1.48】直梯提示音音量（共用默认 + 三项各自）：客户端 -> 服务端
         CHANNEL.messageBuilder(SetLiftChimeVolumePacket.class, nextId++, NetworkDirection.PLAY_TO_SERVER)
                 .encoder(SetLiftChimeVolumePacket::encode)

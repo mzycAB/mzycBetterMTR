@@ -12,8 +12,9 @@ import java.util.function.Supplier;
 
 /**
  * 【1.39.11201 移植】服务端 -> 客户端同步包（裸负载）：负载由
- * {@code EscalatorSpeedManager.buildLiftBgmPacket} 写出，与 Fabric 侧逐字节一致
- * （{@code dimId(utf256) → audioId(utf128)}）；本类 handle 按 Fabric 版客户端接收器的读序解析。
+ * {@code EscalatorSpeedManager.buildLiftBgmPacket} 写出
+ * （{@code dimId(utf256) → audioId(utf128) → volume(varInt) → N(varInt) → N × (key(long), audioId(utf128))}）；
+ * 本类 handle 按 Fabric 版客户端接收器的读序解析。
  */
 public class LiftBgmSyncPacket {
     private final byte[] body;
@@ -41,9 +42,16 @@ public class LiftBgmSyncPacket {
             String dimId = data.readUtf(256);
             String audioId = data.readUtf(128);
             int bgmVolume = data.readVarInt();
+            // 【1.40 修复·同步 1.20.4】逐条直梯（竖井列）设置整表（与 buildLiftBgmPacket 的写序对应）
+            int shaftCount = data.readVarInt();
+            java.util.Map<Long, String> byShaft = new java.util.HashMap<>();
+            for (int i = 0; i < shaftCount; i++) {
+                long key = data.readLong();
+                byShaft.put(key, data.readUtf(128));
+            }
             try {
                 ResourceKey<Level> dimKey = EscalatorSpeedManager.parseDimensionKey(dimId);
-                EscalatorSpeedManager.applyClientLiftBgm(dimKey, audioId, bgmVolume);
+                EscalatorSpeedManager.applyClientLiftBgm(dimKey, audioId, bgmVolume, byShaft);
                 smooth.lift.client.LiftBgmSetupScreen.notifyBgmDataChanged();
             } catch (Exception ignored) {
             }

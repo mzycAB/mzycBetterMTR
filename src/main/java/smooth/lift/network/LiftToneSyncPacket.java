@@ -53,9 +53,16 @@ public class LiftToneSyncPacket {
                 String close = data.readUtf(128);
                 tones.put(key, new EscalatorSpeedData.LiftToneAudio(up, down, open, close));
             }
+            // 【1.40 修复·同步 1.20.4】第二段：逐竖井列「界面里打开过」位掩码（与 buildLiftTonePacket 写序对应）
+            Map<Long, Integer> shaftSwitches = new HashMap<>();
+            int maskCount = data.readVarInt();
+            for (int i = 0; i < maskCount; i++) {
+                long key = data.readLong();
+                shaftSwitches.put(key, data.readVarInt());
+            }
             try {
                 ResourceKey<Level> dimKey = EscalatorSpeedManager.parseDimensionKey(dimId);
-                EscalatorSpeedManager.applyClientLiftTone(dimKey, tones);
+                EscalatorSpeedManager.applyClientLiftTone(dimKey, tones, shaftSwitches);
                 smooth.lift.client.LiftToneSetupScreen.notifyToneDataChanged();
             } catch (Exception ignored) {
             }

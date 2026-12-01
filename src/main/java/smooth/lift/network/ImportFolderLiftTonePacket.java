@@ -50,13 +50,13 @@ public class ImportFolderLiftTonePacket {
                 return;
             }
             ServerLevel level = player.serverLevel();
-            // 【1.39.11201】电梯 BGM 复用同一条「选中即导入」通道：
-            //   which = "bgm" 时 key 不参与（BGM 是按维度一份，不是按竖井列），
-            //   导入到 MBM_Audio/lift/liftbgm 后直接设为这一维度的 BGM。
+            // 【1.39.11201 / 1.40 修复】电梯 BGM 复用同一条「选中即导入」通道：
+            //   which = "bgm" 时导入到 MBM_Audio/lift/liftbgm，然后**只设这一条直梯**的 BGM
+            //   （1.40 起 BGM 与提示音同粒度，key 就是竖井列；旧注释「BGM 按维度一份」已失效）。
             if ("bgm".equals(pkt.which)) {
                 String bgmProblem = EscalatorSpeedManager.importAudioToStore(
                         level, EscalatorSpeedManager.CAT_LIFT_BGM, pkt.fileName);
-                if (bgmProblem == null && EscalatorSpeedManager.setLiftBgmAudio(level, pkt.fileName)) {
+                if (bgmProblem == null && EscalatorSpeedManager.setLiftBgmAudio(level, pkt.key, pkt.fileName)) {
                     SmoothLift.noteUiResult(player, true);
                     EscalatorSpeedManager.syncAudioToAll(player.server);
                     EscalatorSpeedManager.syncLiftBgmToAll(player.server);
@@ -70,6 +70,9 @@ public class ImportFolderLiftTonePacket {
                     level, EscalatorSpeedManager.liftToneCategory(pkt.which), pkt.fileName);
             if (problem == null) {
                 if (EscalatorSpeedManager.setServerLiftTone(level, pkt.key, pkt.which, pkt.fileName)) {
+                    // 【1.40 修复·同步 1.20.4】导入的是真实素材 ⇒ 只给**这一条直梯**这一项置「打开」位
+                    //   （不碰维度子开关）。
+                    EscalatorSpeedManager.setLiftToneShaftEnabled(level, pkt.key, pkt.which, true);
                     player.displayClientMessage(Component.literal(
                             "已从文件夹导入并设为这条直梯的"
                                     + SmoothLift.liftToneLabel(pkt.which, pkt.fileName)

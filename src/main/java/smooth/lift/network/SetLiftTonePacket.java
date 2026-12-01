@@ -52,6 +52,13 @@ public class SetLiftTonePacket {
             }
             ServerLevel level = player.serverLevel();
             if (EscalatorSpeedManager.setServerLiftTone(level, pkt.key, pkt.which, pkt.audioId)) {
+                // 【1.40 修复·同步 1.20.4】选了真素材 ⇒ 只给**这一条直梯**这一项置「界面里打开过」
+                //   位；选「默认素材」/「不播」⇒ 清位回落维度子开关。
+                //   ★ 这里**绝不碰维度子开关**（旧行为就是在这里把整个维度打开了 —— 用户点名的 bug）。
+                String id = EscalatorSpeedData.normalizeLiftToneAudio(pkt.audioId);
+                boolean audible = !EscalatorSpeedData.LIFT_TONE_OFF.equals(id)
+                        && !EscalatorSpeedData.LIFT_TONE_DEFAULT.equals(id);
+                EscalatorSpeedManager.setLiftToneShaftEnabled(level, pkt.key, pkt.which, audible);
                 player.displayClientMessage(Component.literal(
                         "已把这条直梯的" + SmoothLift.liftToneLabel(pkt.which, pkt.audioId) + "设为"
                                 + (EscalatorSpeedData.LIFT_TONE_OFF.equals(pkt.audioId) ? "「不播」"
