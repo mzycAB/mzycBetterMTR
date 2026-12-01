@@ -72,9 +72,11 @@ import java.util.Map;
  *       </ol></li>
  *   <li>⇒ 所以「不播」**只写素材层**（只哑掉这一条竖井列，**不许**顺手把整个维度关掉 ——
  *       那会连带把同维度其它直梯也弄哑）；而「默认」/ 玩家导入的素材会
- *       <b>顺带把子开关打开</b>（{@link #ensureToneEnabled}）—— 否则预设里那句
+ *       <b>只把这一条竖井列的闸门位打开</b>（{@link #ensureToneEnabled}，1.40 修复）—— 否则预设里那句
  *       {@code lifthelp open -f off} 会把闸门焊死，界面显示 ✓ 却不出声（LOG6 的观感）。
- *       子开关层的「关」现在只剩指令 {@code /lifthelp <项> off} 这一条路。</li>
+ *       ★【1.40 修复·同步 1.20.4】这里原来写的是「顺带把子开关打开」，实现上就是发
+ *       {@code SET_LIFT_TONE_SWITCH_CHANNEL} 去翻**整个维度**的开关 —— 那正是用户点名的
+ *       「选素材时被顺带改掉」的 bug。现在界面只写本竖井列的位，维度子开关只归指令。</li>
  * </ul>
  *
  * <ul>
@@ -333,7 +335,7 @@ public class LiftToneSetupScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("电梯BGM设置…"),
                         button -> {
                             applyMainVolumes();
-                            Minecraft.getInstance().setScreen(new LiftBgmSetupScreen(this));
+                            Minecraft.getInstance().setScreen(new LiftBgmSetupScreen(this, pos));
                         })
                 .bounds(mainRowStartX(), y, BTN_W, 20)
                 .build());
@@ -459,7 +461,7 @@ public class LiftToneSetupScreen extends Screen {
 
         // ★【09-29 · 二改】右列第 0 行原来那只「开关：开/关 + 切换」**整行删掉**（用户点名）。
         //   「关」由下面的「不播」承担（素材层，只哑这一条竖井列）；
-        //   「开」由「默认」/ 已存入的素材承担（顺带把维度的子开关打开，见 ensureToneEnabled）。
+        //   「开」由「默认」/ 已存入的素材承担（只打开本竖井列的位，见 ensureToneEnabled）。
 
         // 右列第 0 行：不播（只有「选用」、没有「删除」—— 它不是一个文件，删无可删）。
         int y0 = rowY(0);
@@ -577,24 +579,23 @@ public class LiftToneSetupScreen extends Screen {
      * 唯一出口**（另一个出口是「不播」—— 但它只写素材层，不碰闸门）。想再关回整个维度，
      * 用指令 {@code /lifthelp <项> off}；界面只负责把「选了素材就该出声」这条路铺平。
      *
-     * <p>★ 与「不播」的区别：「不播」是**素材层**的一个取值（这一条竖井列没东西可播），
-     * 它**不动**闸门 —— 所以 {@code pick(..., LIFT_TONE_OFF, ...)} 不调本方法。
-     * 两层粒度不同（素材层 = 本竖井列、子开关层 = 整个维度），详见类注释。
+     * <p>★★【1.40 修复·同步 1.20.4】这句话以前是字面实现的 —— 旧代码在这里发
+     * {@code SET_LIFT_TONE_SWITCH_CHANNEL}，写的是**维度**子开关，于是「在这条梯的页面上点一下，
+     * 同维度别的直梯开关也被改了」（用户点名的「选素材时被顺带改掉」）。现在改成只写
+     * **这一条竖井列**的位（{@link EscalatorSpeedManager#applyClientLiftToneShaftSwitchLocal}），
+     * 维度子开关**只有指令能动**。
      *
-     * @return 真的替用户打开了闸门 → true（调用方据此改状态行）
+     * @param audible 选的是不是「会出声」的素材（默认 / 不播 → false）
+     * @return 原本这条梯这一项是「被挡住的」（现在被打开了）→ true（调用方据此改状态行）
      */
-    private boolean ensureToneEnabled(String which) {
+    private boolean ensureToneEnabled(String which, boolean audible) {
         Level level = mcLevel();
-        if (level == null || isToneEnabled(which)) {
+        if (level == null || !audible) {
             return false;
         }
-        FriendlyByteBuf buf = PacketByteBufs.create();
-        buf.writeUtf(which, 32);
-        buf.writeBoolean(true);
-        ClientPlayNetworking.send(RawNet.c2s(SmoothLift.SET_LIFT_TONE_SWITCH_CHANNEL, buf));
-        // 本地镜像立即跟上（服务端的权威值随后整表覆盖回来）
-        EscalatorSpeedManager.applyClientLiftToneSwitchLocal(level.dimension(), which, true);
-        return true;
+        boolean wasBlocked = !isToneEnabled(which);
+        EscalatorSpeedManager.applyClientLiftToneShaftSwitchLocal(level.dimension(), key, which, true);
+        return wasBlocked;
     }
 
     /** 点左列某一行：从文件夹导入并设为这一项。 */
@@ -604,9 +605,9 @@ public class LiftToneSetupScreen extends Screen {
         buf.writeUtf(which, 32);
         buf.writeUtf(audioId, 128);
         ClientPlayNetworking.send(RawNet.c2s(SmoothLift.IMPORT_FOLDER_LIFT_TONE_CHANNEL, buf));
-        boolean unblocked = ensureToneEnabled(which);
+        boolean unblocked = ensureToneEnabled(which, true);
         setStatus("正在从文件夹导入并设为「" + liftToneTitle(which) + "」：" + truncate(audioId, 16)
-                + (unblocked ? "（这一项在本维度原本是关的，已一并打开开关）" : ""));
+                + (unblocked ? "（这条直梯的这一项已一并打开）" : ""));
     }
 
     /**
@@ -615,7 +616,7 @@ public class LiftToneSetupScreen extends Screen {
      * <p>★【09-29 · 二改】原来这里还有一个「开关哨兵」分支（{@code TOGGLE_SENTINEL} →
      * 切换子开关）—— 那只按钮已随用户点名整行删掉，哨兵与 {@code toggleToneEnabled} 一并清除。
      * 现在「关」＝ 选「不播」（素材层，只哑这一条竖井列），「开」＝ 选「默认」/导入素材
-     * （顺带把维度的子开关打开，见 {@link #ensureToneEnabled}）。
+     * （【1.40 修复】只给**这一条直梯**这一位置 1，不碰维度子开关，见 {@link #ensureToneEnabled}）。
      */
     private void pick(String which, String audioId, boolean fromFolder) {
         if (fromFolder) {
@@ -628,12 +629,25 @@ public class LiftToneSetupScreen extends Screen {
         buf.writeUtf(audioId, 128);
         ClientPlayNetworking.send(RawNet.c2s(SmoothLift.SET_LIFT_TONE_CHANNEL, buf));
         String label = audioLabel(audioId);
-        // 【09-29】选「会出声」的素材 = 要听这一项 ⇒ 闸门若关着就一并打开（详见 ensureToneEnabled）。
-        //   ★「不播」走的是素材层、**不动**闸门 —— 它只哑这一条竖井列，不该连带其它直梯。
-        boolean unblocked = !EscalatorSpeedData.LIFT_TONE_OFF.equals(audioId) && ensureToneEnabled(which);
+        // 【1.40 修复】选「会出声」的素材 ⇒ **只把这条直梯**这一位置 1（「不播」/「默认」= 清位）。
+        boolean unblocked = ensureToneEnabled(which,
+                !EscalatorSpeedData.LIFT_TONE_OFF.equals(audioId)
+                        && !EscalatorSpeedData.LIFT_TONE_DEFAULT.equals(audioId));
+        if (!unblocked && ensureToneCleared(which, audioId)) {
+            Level level = mcLevel();
+            if (level != null) {
+                EscalatorSpeedManager.applyClientLiftToneShaftSwitchLocal(level.dimension(), key, which, false);
+            }
+        }
         setStatus("已选择「" + liftToneTitle(which) + "」：" + truncate(label, 20)
-                + (unblocked ? "（这一项在本维度原本是关的，已一并打开开关）" : ""));
+                + (unblocked ? "（这条直梯的这一项已一并打开）" : ""));
         refreshAllAfterPick(which, audioId);
+    }
+
+    /** 【1.40 修复】这次选的是不是「不播 / 默认」（= 要清掉这条直梯的「打开」位）。 */
+    private static boolean ensureToneCleared(String which, String audioId) {
+        return EscalatorSpeedData.LIFT_TONE_OFF.equals(audioId)
+                || EscalatorSpeedData.LIFT_TONE_DEFAULT.equals(audioId);
     }
 
     /** 【1.28】从存档移除一段**本页分类**的音频（服务端会同时解绑引用它的那些直梯）。 */
@@ -647,10 +661,10 @@ public class LiftToneSetupScreen extends Screen {
         init();
     }
 
-    /** 【1.46】当前维度这项子开关是否开着（镜像里没有 → 默认开）。 */
+    /** 【1.40 修复·同步 1.20.4】这条直梯这一项现在放不放行（= 逐列位 或 维度子开关，两层）。 */
     private boolean isToneEnabled(String which) {
         Minecraft mc = Minecraft.getInstance();
-        return mc.level == null || EscalatorSpeedManager.isLiftToneEnabled(mc.level, which);
+        return mc.level == null || EscalatorSpeedManager.isLiftToneEnabled(mc.level, key, which);
     }
 
     private Level mcLevel() {

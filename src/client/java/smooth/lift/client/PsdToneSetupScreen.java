@@ -118,7 +118,6 @@ public class PsdToneSetupScreen extends Screen {
     private static final int ROW_BOX_W = 56;
     /** 【1.22】底部「默认音量 / 强制等待」并排那一排的框宽。 */
     private static final int BOTTOM_LOUD_W = 56;
-    private static final int BOTTOM_WAIT_W = 52;
     private static final int BTN_W = 200;
 
     /**
@@ -205,21 +204,9 @@ public class PsdToneSetupScreen extends Screen {
      */
     private static final int RIGHT_COL_FIRST_STORED_ROW = SoundListLayout.RIGHT_COL_FIRST_STORED_ROW;
 
-    /**
-     * 列表行文字最多显示几个字符（超出截断加「…」）。
-     *
-     * <p>★ 取 30 而不是更小，是为了让行尾的「  ✓当前」标记**不会被截掉**：
-     * 最长的两行（{@code mdoorclose.ogg（default-m）  ✓当前} = 30 字符、
-     * {@code doorclose.ogg（default-c）  ✓当前} = 29 字符）刚好排得下。
-     * 之前是 26 ⇒ 这两行一旦是「当前值」，那个「✓」正好落在截断点之后被吃掉，
-     * 表现为「点了默认-m 却看不到勾」。宽度上 30 个 ASCII ≈ 180px &lt; {@link #BTN_W}（200）也够。
-     */
-    private static final int ROW_TEXT_MAX = 30;
-
     /** 「开关行」的值哨兵（与真正的 audioId 区分开：它不代表任何素材）。 */
     private static final String TOGGLE_SENTINEL = "\u0000TOGGLE";
 
-    private static final int T_HEADER = 0;
     // 【1.18】原来还有个 T_NOTE = 1（「（暂无）」那类灰字小注）。用户点名「ui 里的灰色小字删掉」
     //   ⇒ 那些行连生成带渲染一起删了；空列表就空着，列首标题已经说明这一列是什么。
     private static final int T_PICK = 2;   // 点=设为该项音频（默认 / 不播 / 某段音频）
@@ -1962,45 +1949,6 @@ public class PsdToneSetupScreen extends Screen {
         scroll = Math.max(0, Math.min(scroll, maxScroll));
     }
 
-    /**
-     * 列表开头几行：默认 / 两段可显式选的内置素材（默认-c、默认-m）/【关门页】默认（短）/ 不播。
-     *
-     * <p>【1.15】第一行写进去的是**这一扇门那一层的 {@code default}**，含义 = 「跟维度默认」：
-     * 维度默认本身是 {@code default} 时落内置（**按端别**：开门 → dooropen.ogg、关门 → mdoorclose.ogg），
-     * 被 {@code /pbmmusic open|close <名字>} 改过就是玩家选的那段。文案写「默认」而不是
-     * 「默认素材」—— 与直梯界面一致（后者会和指令里的 {@code default} 撞名）。
-     *
-     * <p>另外两段内置素材（{@code default-c} = doorclose.ogg、{@code default-m} = mdoorclose.ogg）
-     * 摆出来是为了「用另一段的门音」这个诉求：{@code doorclose.ogg} 没有任何一端缺省它，
-     * 不摆就没法在界面里选到（{@code default-m} 与关门端的「默认」是同一段，这里保留显式那一行，
-     * 好让玩家一眼看出「关门默认就是哪一段」）。
-     *
-     * <p>★【1.15】「默认（短）」（{@code default-s}）**只在关门页**出现，理由是它**按端别**
-     * 解析（见 {@link EscalatorSpeedData#psdBuiltinKey}）：开门端的默认素材 {@code dooropen.ogg}
-     * 本来就没有语音播报段 ⇒ 在开门页它会和第一行「默认」**效果完全相同**，
-     * 摆两行一模一样的选项只会让人犯迷糊。所以这一行跟着「有没有播报段」这件事走，只摆在关门页。
-     * （指令那边两端都收，写在开门端只是等价于 {@code default}，不会把开门声换成关门素材。）
-     */
-    private void addPicks(String which) {
-        boolean isDefault = isCurrently(which, EscalatorSpeedData.PSD_TONE_DEFAULT);
-        boolean isC = isCurrently(which, EscalatorSpeedData.PSD_TONE_BUILTIN_CLOSE);
-        boolean isM = isCurrently(which, EscalatorSpeedData.PSD_TONE_BUILTIN_CLOSE_M);
-        boolean isS = isCurrently(which, EscalatorSpeedData.PSD_TONE_BUILTIN_CLOSE_S);
-        boolean isOff = isCurrently(which, EscalatorSpeedData.PSD_TONE_OFF);
-        rows.add(new Row(T_PICK, which, EscalatorSpeedData.PSD_TONE_DEFAULT,
-                "默认" + (isDefault ? "  ✓当前" : "")));
-        rows.add(new Row(T_PICK, which, EscalatorSpeedData.PSD_TONE_BUILTIN_CLOSE,
-                "doorclose.ogg" + (isC ? "  ✓当前" : "")));
-        rows.add(new Row(T_PICK, which, EscalatorSpeedData.PSD_TONE_BUILTIN_CLOSE_M,
-                "mdoorclose.ogg" + (isM ? "  ✓当前" : "")));
-        if ("close".equals(which)) {
-            rows.add(new Row(T_PICK, which, EscalatorSpeedData.PSD_TONE_BUILTIN_CLOSE_S,
-                    "默认只播嘀嘀" + (isS ? "  ✓当前" : "")));
-        }
-        rows.add(new Row(T_PICK, which, EscalatorSpeedData.PSD_TONE_OFF,
-                "不播" + (isOff ? "  ✓当前" : "")));
-    }
-
     // ------------------------------------------------------------------
     // 公共
     // ------------------------------------------------------------------
@@ -2395,50 +2343,6 @@ public class PsdToneSetupScreen extends Screen {
 
         // ★【1.30】用户点名「所有 UI 里按完按钮出现在下方的黄色和白色小字全部删掉」⇒
         //   本页原来那行「… 当前：xxx」状态字整段删除。
-    }
-
-    /**
-     * 【1.15 · 第十轮】这一项按**当前设置**到底会不会播人声 —— 判据与播放端**同一套**
-     * （{@code PsdChimePlayer.resolveTone} + {@code planClose} 的第一道闸门），不另写一份。
-     *
-     * <p>存在理由：「默认」和「默认（短）」指向**同一段素材**，界面上极易看混；而选了
-     * 「默认（短）」时播放端会在算周期**之前**就 return ⇒「停站时间怎么改都没人声」。
-     * 把结论直接摆在档位列表最上面，用户就不用去猜、也不用去翻日志。
-     *
-     * @return 一行短文案；{@code null} = 不需要显示（还没进世界）
-     */
-    private String psdVoiceVerdict(String which) {
-        // ★ 只在**关门页**显示：开门端的开门素材（dooropen.ogg）本来就没有「播报段」这回事，
-        //   在开门页写「只播嘀嘀、不会有人声」会把用户吓一跳（那里根本没有「嘀嘀」）。
-        if (!"close".equals(which)) {
-            return null;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) {
-            return null;
-        }
-        String id = currentValue(mc.level, which);
-        if (EscalatorSpeedData.PSD_TONE_OFF.equals(id)) {
-            return "★ 当前「不播」：这一项不会有任何声音";
-        }
-        String builtin = EscalatorSpeedData.psdBuiltinKey(which, id);
-        int split;
-        boolean announce;
-        if (builtin != null) {
-            split = EscalatorAudioPlayer.bundledAnnounceSplitMs(builtin);
-            announce = !EscalatorSpeedData.isPsdBuiltinShort(id);
-        } else {
-            split = EscalatorAudioPlayer.customAnnounceSplitMs(id,
-                    EscalatorSpeedManager.getAudioBytes(mc.level, id));
-            announce = true; // 导入素材：只要真有「播报 + 嘀嘀」结构就照播（与 resolveTone 一致）
-        }
-        if (announce && split > 0) {
-            return "★ 会播人声：关门时从素材开头整段起播";
-        }
-        if (!announce) {
-            return "★ 只播嘀嘀、不会有人声 → 想听人声请选下面的「默认」";
-        }
-        return "★ 只播嘀嘀、不会有人声";
     }
 
     private static String audioLabel(String id) {

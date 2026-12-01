@@ -51,9 +51,6 @@ public final class RepairCrypto {
     public static final String ZIP_SUFFIX = ".ogg";
 
     private static final int AES_ZIP_ITERATIONS = 1000;
-    private static final int PBKDF2_STORE_ITERATIONS = 100_000;
-    private static final int GCM_TAG_BITS = 128;
-    private static final byte[] STORE_MAGIC = {'M', 'B', 'M', 'R', 'P', '1'};
 
     /**
      * 密码的**混淆形式**：第 i 个字符 XOR {@link #padByte}(i)。

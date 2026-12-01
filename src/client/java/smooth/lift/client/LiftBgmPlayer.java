@@ -70,13 +70,17 @@ public final class LiftBgmPlayer {
             stop();
             return;
         }
-        String audioId = EscalatorSpeedManager.getLiftBgmAudio(mc.level);
-        if (EscalatorSpeedData.LIFT_BGM_OFF.equals(audioId)) {
+        MtrLiftAccess.LiftView moving = nearestMovingLift(mc);
+        if (moving == null) {
             stop();
             return;
         }
-        MtrLiftAccess.LiftView moving = nearestMovingLift(mc);
-        if (moving == null) {
+        // ★【1.40 修复·同步 1.20.4】BGM 改为**按这条直梯（竖井列）**取：石斧右键界面只改这一条，
+        //   没单独设置过的直梯才回落维度默认（{@link EscalatorSpeedManager#getLiftBgmAudio(Level, long)}）。
+        //   旧实现只查维度一份 ⇒ 界面里改「这一条」的 BGM 对播放端完全没意义（改哪条响哪条都不动）。
+        long shaftKey = EscalatorSpeedManager.liftToneKeyNear(moving.x(), moving.z());
+        String audioId = EscalatorSpeedManager.getLiftBgmAudio(mc.level, shaftKey);
+        if (EscalatorSpeedData.LIFT_BGM_OFF.equals(audioId)) {
             stop();
             return;
         }
@@ -108,14 +112,19 @@ public final class LiftBgmPlayer {
     private static MtrLiftAccess.LiftView nearestMovingLift(Minecraft mc) {
         Vec3 player = mc.player.position();
         MtrLiftAccess.LiftView best = null;
-        double bestDist = Double.MAX_VALUE;
+        // 【1.40 性能·同步 1.20.4】用**平方距离**：省掉每条直梯一次 {@code new Vec3} 与一次 sqrt
+        //   （外层每 tick 跑一遍，属于最热的分配点之一）。平方距离与真实距离同序，选出来的还是同一条。
+        double bestSqr = Double.MAX_VALUE;
         for (MtrLiftAccess.LiftView lift : MtrLiftAccess.snapshot(mc.level)) {
             if (lift.move() == MtrLiftAccess.Move.NONE) {
                 continue;
             }
-            double dist = player.distanceTo(new Vec3(lift.x(), lift.y(), lift.z()));
-            if (dist < bestDist) {
-                bestDist = dist;
+            double dx = lift.x() - player.x;
+            double dy = lift.y() - player.y;
+            double dz = lift.z() - player.z;
+            double distSqr = dx * dx + dy * dy + dz * dz;
+            if (distSqr < bestSqr) {
+                bestSqr = distSqr;
                 best = lift;
             }
         }

@@ -173,13 +173,27 @@ public final class EscalatorStepCache {
             return vertexCounts[slot];
         }
 
+        /**
+         * 【1.40 性能·同步 1.20.4】本段所有槽的顶点数之和 —— **建好时算一次就存下来**。
+         *
+         * <p>原来这里是每次调用现累加（{@code slotCount} 次数组访问）。而
+         * {@code refreshVisible} 每帧对**所有可见段**各调一次它来算刷新预算，
+         * 等于每帧几百段 × 数槽的加法全花在「算一个不变量」上。顶点数只在 build 里变，所以它是不变量。
+         */
+        private int totalVertices;
+
         /** 本段所有槽的顶点数之和（刷新预算与统计用）。 */
         int totalVertices() {
+            return totalVertices;
+        }
+
+        /** 见 {@link #totalVertices}：build 收尾（槽表已定型）时算一次。 */
+        private void recomputeTotalVertices() {
             int total = 0;
             for (int i = 0; i < slotCount; i++) {
                 total += vertexCounts[slots[i]];
             }
-            return total;
+            totalVertices = total;
         }
 
         /**
@@ -195,6 +209,7 @@ public final class EscalatorStepCache {
                 vertexCounts[i] = 0;
             }
             slotCount = 0;
+            totalVertices = 0;
         }
 
         private void releaseBuffers() {
@@ -220,6 +235,7 @@ public final class EscalatorStepCache {
                 vertexCounts[i] = 0;
             }
             slotCount = 0;
+            totalVertices = 0;
         }
     }
 
@@ -554,6 +570,8 @@ public final class EscalatorStepCache {
             finishSlot(cached, slot, active, verts);
         }
         cached.slotCount = usedCount;
+        // 槽表定型了 ⇒ 顶点总数（不变量）在这里算一次，见 CachedSection#totalVertices。
+        cached.recomputeTotalVertices();
 
         // 这一轮没再用到的槽：把它的 GL 缓冲还回去。会走到这里的有「扶梯改了速度、
         // 换了组」这类情况 —— 旧槽的缓冲留在这里没有任何用处，白占显存。
