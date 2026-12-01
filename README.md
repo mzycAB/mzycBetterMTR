@@ -1,4 +1,4 @@
-# SmoothLift（mzycBetterMTR）1.39.1204
+# SmoothLift（mzycBetterMTR）1.40.1204
 
 **Minecraft 1.20.4 + Fabric**（Fabric API + Loom）
 
@@ -11,7 +11,8 @@
 - **无障碍提示音**：`/futihelp` 开关香港式视障提示音，`/futihelploud` 调音量，`/futihelpround` 调范围（默认 4 格），`/futihelpspeed in|out` 调两端速率（1~20 Hz），`/futihelpmusic in|out` 换两端素材。
 - **MBM 批量管理**：`/MBM` 打开帮助；`/MBM music ...` 批量导入 / 删除音频库文件。
 - **直梯（Lift）提示音**：`/lifthelp` 开关系列，`/lifthelploud` 调音量（up/down/open/close 四项各自独立 + 电梯 BGM 音量），`/lifthelpround` 调可闻范围，`/liftbgm` 设置**电梯 BGM**（电梯移动时循环播放）。
-- **电梯 BGM（1.39 新增）**：没有内置音频，需要把自己准备的 ogg 放进 `存档/MBM_Audio/lift/liftbgm` 并通过石斧直梯界面或 `/liftbgm` 导入选播；`off` / `none` = 不播。
+- **电梯 BGM（1.39 新增 / 1.40 按直梯分开）**：没有内置音频，需要把自己准备的 ogg 放进 `存档/MBM_Audio/lift/liftbgm` 并通过石斧直梯界面或 `/liftbgm` 导入选播；`off` / `none` = 不播。
+  石斧右键**楼层轨道**打开的界面只改**这一条直梯**；右上角「同步所有」或 `/liftbgm` 才是**全部电梯**。
 - **屏蔽门（PSD/APG）**：`/pbmmusic` 系开关门提示音（内置三段 + 自定义素材），`/pbmloud`、`/pbmmidiumloud`、`/pbmarriveloud` 调音量，`/pbmmidium`、`/pbmarrive` 到站 / 进站播报素材，`/pbmnarrate` 进站讲述人，`/pbmclosewait` 关门等待时长。
 - **闸机（Zhaji）**：`/zhaji`、`/zhajiloud` 进 / 出站提示音。
 - **地图图片库**：`/picture` 管理站台地图（`MBM_Picture`）。
@@ -32,7 +33,10 @@
 /lifthelp on|off / up|down|open|close ...   直梯开关门提示音
 /lifthelploud [up|down|open|close|bgm] <1~1000>   四项独立音量 + 电梯 BGM 音量
 /lifthelpround <X> [<Y>]  直梯提示音可闻范围（水平 / 垂直）
-/liftbgm [<素材>|off]     电梯 BGM（-f 前缀 = 所有维度；无参数 = 查询）
+/liftbgm <素材>            全部电梯的 BGM
+/liftbgm <X> to <Y>        把 BGM 是 X 的电梯改成 Y
+/liftbgm off [<X>]         取消 BGM（只是取消使用，不删存档里的 ogg）
+                           以上都可加 -f 前缀 = 所有维度；无参数 = 查询
 /MBM help|music ...       批量音频管理
 /pbmmusic / pbmloud / pbmmidiumloud / pbmarriveloud / pbmarrive / pbmnarrate / pbmclosewait ...   屏蔽门提示音
 /zhaji / zhajiloud        闸机提示音

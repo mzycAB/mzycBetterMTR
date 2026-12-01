@@ -627,9 +627,30 @@ public class EscalatorSpeedData extends SavedData {
      * {@code <存档>/MBM_Audio/lift/liftbgm} 并导入，再在 UI / 指令里选中它才会响。
      *
      * <p>取值：{@link #LIFT_BGM_OFF}（含 {@code none}）= 不播；其它 = 音频库里的文件名
-     * （只认 {@code lift/liftbgm} 这个分类导入过的）。按**维度**存一份，全部直梯共用。
+     * （只认 {@code lift/liftbgm} 这个分类导入过的）。
+     *
+     * <p>★★【1.40】粒度 = **两层**（用户点名「石斧右键楼层轨道打开的 UI 只作用于这个轨道上的
+     * 电梯，不是所有电梯；右上角同步按钮 / /liftbgm 指令才是应用所有电梯」）：
+     * <ol>
+     *   <li>这一层 = **维度默认**：没被 {@link #liftBgmByShaft} 单独设置过的竖井列都用它。
+     *       {@code /liftbgm <名字>} 与界面右上角「同步所有」改的就是这一层 + 清掉逐列设置。</li>
+     *   <li>{@link #liftBgmByShaft} = **逐条直梯（竖井列）**：石斧右键楼层轨道打开的界面
+     *       只写这一层，同一条直梯的所有楼层轨道共享同一个 (X, Z)。</li>
+     * </ol>
      */
     public String defaultLiftBgmAudio = LIFT_BGM_OFF;
+
+    /**
+     * 【1.40】电梯 BGM 的**逐条直梯（竖井列）**设置：竖井列 key → 音频 id（{@code off} = 这条不播）。
+     *
+     * <p>key 与 {@link #liftToneAudio} 完全同一个键空间
+     * （{@code BlockPos.asLong(x, 0, z)}，见 {@code EscalatorSpeedManager#liftToneKey}），
+     * 所以「同一条直梯的所有楼层轨道」右键哪一层都落到同一条记录。
+     *
+     * <p>没有记录 ⇒ 回落 {@link #defaultLiftBgmAudio}。表里刻意**不存**「与维度默认相同」的值
+     * （写入时归一成删除），这样「同步所有」之后所有竖井列都会重新跟随维度默认。
+     */
+    public final Map<Long, String> liftBgmByShaft = new HashMap<>();
 
     /**
      * 【1.39.1204】电梯 BGM 的「不播」哨兵（与直梯提示音同义，但**没有** default 这一层）。
@@ -694,6 +715,75 @@ public class EscalatorSpeedData extends SavedData {
      * 旧存档没有这张表 → 空表（全部走维度默认 = 内置素材，与旧行为一致）。
      */
     public final Map<Long, LiftToneAudio> liftToneAudio = new HashMap<>();
+
+    /**
+     * 【1.40 修复】石斧界面里「这条直梯这一项被玩家显式打开」的位掩码：竖井列 key → bit 集。
+     *
+     * <p>★★ 为什么需要它（用户点名）：「直梯提示音的子开关（选素材时被顺带改掉）这个修复就行」。
+     * 旧实现在 UI 里选「会出声」的素材时，会把**整个维度**这一项的子开关
+     * （{@code defaultLiftToneUpEnabled} 等）一并打开 —— 也就是在这条直梯的页面上点一下，
+     * 同维度其它直梯的开关也被改了。现在 UI **不再碰维度开关**，改成只在这里留一位。
+     *
+     * <p>粒度与素材表一致 = **一条直梯（竖井列）**；没记录的位回落维度子开关。
+     * 位定义见 {@link #liftToneBit(String)}（bit0 up / bit1 down / bit2 open / bit3 close）。
+     *
+     * <p>★ 总闸门仍然是维度子开关：指令 {@code /lifthelp <项> off}（含预设里那句
+     * {@code -f off}）会把**本维度所有竖井列的这些位一起清掉** ⇒ 那一下是真·全维度静音，
+     * 不会因为某条梯以前在界面里开过就漏响（见 {@code EscalatorSpeedManager#clearLiftToneShaftEnabled}）。
+     */
+    public final Map<Long, Integer> liftToneEnabledByShaft = new HashMap<>();
+
+    /** 【1.40 修复】某一项在竖井列位掩码里的 bit（未知项 → 0）。 */
+    public static int liftToneBit(String which) {
+        return switch (which == null ? "" : which) {
+            case "up" -> 1;
+            case "down" -> 2;
+            case "open" -> 4;
+            case "close" -> 8;
+            default -> 0;
+        };
+    }
+
+    /** 【1.40 修复】这条竖井列的位掩码里，这一项是不是被玩家显式打开过。 */
+    public boolean isLiftToneShaftEnabled(long key, String which) {
+        int bit = liftToneBit(which);
+        if (bit == 0) {
+            return false;
+        }
+        Integer mask = liftToneEnabledByShaft.get(key);
+        return mask != null && (mask & bit) != 0;
+    }
+
+    /** 【1.40 修复】写/清一位；整条变成 0 就把记录删掉（表里只留真的有位）。 */
+    public void setLiftToneShaftEnabled(long key, String which, boolean enabled) {
+        int bit = liftToneBit(which);
+        if (bit == 0) {
+            return;
+        }
+        int mask = liftToneEnabledByShaft.getOrDefault(key, 0);
+        int next = enabled ? (mask | bit) : (mask & ~bit);
+        if (next == 0) {
+            liftToneEnabledByShaft.remove(key);
+        } else {
+            liftToneEnabledByShaft.put(key, next);
+        }
+    }
+
+    /** 【1.40 修复】把某一项的位从**所有**竖井列上清掉（= 指令把这一项总闸门关掉时用）。 */
+    public void clearLiftToneShaftEnabled(String which) {
+        int bit = liftToneBit(which);
+        if (bit == 0 || liftToneEnabledByShaft.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<Long, Integer> e : new HashMap<>(liftToneEnabledByShaft).entrySet()) {
+            int next = e.getValue() & ~bit;
+            if (next == 0) {
+                liftToneEnabledByShaft.remove(e.getKey());
+            } else {
+                liftToneEnabledByShaft.put(e.getKey(), next);
+            }
+        }
+    }
 
     /** 【1.45】「默认素材」的哨兵值。 */
     public static final String LIFT_TONE_DEFAULT = "default";
@@ -1828,6 +1918,34 @@ public class EscalatorSpeedData extends SavedData {
                 }
             }
         }
+        // 【1.40 修复】逐竖井列的「这一项被玩家显式打开」位掩码。
+        //   旧存档没有这张表 → 空表（所有直梯都跟维度子开关，与旧行为一致）。
+        //   格式：ListTag，每个元素 `{ "key": <long>, "mask": <int> }`（bit0 up / … / bit3 close）。
+        if (tag.contains("liftToneEnabledByShaft", 9)) {
+            for (net.minecraft.nbt.Tag item : tag.getList("liftToneEnabledByShaft", 10)) {
+                CompoundTag entry = (CompoundTag) item;
+                long key = entry.getLong("key");
+                int mask = entry.getInt("mask") & 0b1111;
+                if (key != 0L && mask != 0) {
+                    data.liftToneEnabledByShaft.put(key, mask);
+                }
+            }
+        }
+        // 【1.40】电梯 BGM 的逐条直梯设置（竖井列 → 音频 id）。
+        //   旧存档没有这张表 → 空表（全部跟随维度默认，与 1.39 完全一致）。
+        //   格式：ListTag，每个元素 `{ "key": <long>, "audio": <str> }`。
+        if (tag.contains("liftBgmByShaft", 9)) {
+            for (net.minecraft.nbt.Tag item : tag.getList("liftBgmByShaft", 10)) {
+                CompoundTag entry = (CompoundTag) item;
+                long key = entry.getLong("key");
+                String audio = entry.contains("audio") ? entry.getString("audio") : "";
+                String id = normalizeLiftBgmAudio(audio);
+                // 空键不进表；「off」要留（= 这条直梯单独设成不播，即使维度默认在播）
+                if (key != 0L && !audio.isEmpty()) {
+                    data.liftBgmByShaft.put(key, id);
+                }
+            }
+        }
         // 【1.50】屏蔽门提示音：总开关 / 两项子开关 / 共用默认音量 / 两项单独音量 / 范围。
         //   旧存档（≤1.49）一个字段都没有 → 保持字段初始值（开、开、开、100、-1、-1、16），
         //   也就是「功能默认打开、原始音量、站台尺度 16 格」。
@@ -2226,6 +2344,15 @@ public class EscalatorSpeedData extends SavedData {
         tag.putString("defaultLiftToneAudioChime", defaultLiftToneAudioOpen);
         // 【1.39.1204】电梯 BGM（按维度一份；没有默认音频 ⇒ 默认写 off）
         tag.putString("defaultLiftBgmAudio", normalizeLiftBgmAudio(defaultLiftBgmAudio));
+        // 【1.40】电梯 BGM 的逐条直梯设置（竖井列 → 音频 id）：`{ "key": <long>, "audio": <str> }`
+        ListTag bgmList = new ListTag();
+        for (Map.Entry<Long, String> entry : liftBgmByShaft.entrySet()) {
+            CompoundTag t = new CompoundTag();
+            t.putLong("key", entry.getKey());
+            t.putString("audio", normalizeLiftBgmAudio(entry.getValue()));
+            bgmList.add(t);
+        }
+        tag.put("liftBgmByShaft", bgmList);
         // 【1.47】直梯提示音淡入淡出范围（四项共用）
         tag.putInt("defaultLiftHelpRound", defaultLiftHelpRound);
         tag.putInt("defaultLiftHelpRoundY", defaultLiftHelpRoundY);
@@ -2250,6 +2377,19 @@ public class EscalatorSpeedData extends SavedData {
             toneList.add(t);
         }
         tag.put("liftToneAudio", toneList);
+        // 【1.40 修复】逐竖井列的「这一项被玩家显式打开」位掩码：`{ "key": <long>, "mask": <int> }`
+        //   只存「玩家在界面里为这条直梯打开过」的位；维度子开关仍是总闸门。
+        ListTag toneShaftSwitchList = new ListTag();
+        for (Map.Entry<Long, Integer> entry : liftToneEnabledByShaft.entrySet()) {
+            if (entry.getValue() == null || entry.getValue() == 0) {
+                continue;
+            }
+            CompoundTag t = new CompoundTag();
+            t.putLong("key", entry.getKey());
+            t.putInt("mask", entry.getValue());
+            toneShaftSwitchList.add(t);
+        }
+        tag.put("liftToneEnabledByShaft", toneShaftSwitchList);
         // 【1.50】屏蔽门提示音（总开关 / 两项子开关 / 音量 / 范围 / 每扇门单独素材）
         tag.putBoolean("defaultPsdHelp", defaultPsdHelp);
         tag.putBoolean("defaultPsdToneOpenEnabled", defaultPsdToneOpenEnabled);
@@ -2849,6 +2989,8 @@ public class EscalatorSpeedData extends SavedData {
         if (audioId.equals(defaultLiftBgmAudio)) {
             defaultLiftBgmAudio = LIFT_BGM_OFF;
         }
+        // 【1.40】逐条直梯那条引用也一起摘掉（回落维度默认；维度默认刚被清成 off 就彻底不播）
+        liftBgmByShaft.entrySet().removeIf(entry -> audioId.equals(entry.getValue()));
         // 【1.15】屏蔽门那一套共用**同一个**音频库，所以也要一起清：
         //   ★ 1.50 漏了这一步 —— 删掉一段音频后，引用它的那扇门会留着一个指向不存在文件的 id，
         //     播放端查库查不到 ⇒ 那扇门静默不响（同一个「悬空引用」家族，直梯那边有做）。

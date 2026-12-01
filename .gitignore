@@ -18,6 +18,8 @@ _mtr410/
 # ---- 本地校验工具 _tools 的派生产物（含本机绝对路径，别提交）----
 _tools/runtime.cp
 _tools/out/
+# 校验脚本的其它临时输出目录（out-jar / out-nbt …）：里面只是编译出来的 .class
+_tools/out*/
 
 # ---- 参考 MTR jar 的工程内拷贝（>100MB，超 GitHub 100MB 单文件硬上限，push 会被拒）----
 # 参考 jar 统一放 桌面/2/mtr/，工程内不要再放。

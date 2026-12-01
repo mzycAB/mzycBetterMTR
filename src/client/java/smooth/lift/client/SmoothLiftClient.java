@@ -822,7 +822,8 @@ public class SmoothLiftClient implements ClientModInitializer {
 
         // 【1.45】接收服务端同步的**直梯楼层轨道提示音**（竖井列 → up/down/open/close 四音频 id）。
         //   播放端（LiftChimePlayer）按「最近直梯的竖井列」查这份镜像；打开石斧界面时也要读它。
-        //   ★ 顺序同 buildLiftTonePacket：dimId → 条数 → (key, up, down, open, close) × N。
+        //   ★ 顺序同 buildLiftTonePacket：dimId → 条数 → (key, up, down, open, close) × N
+        //     → 条数 → (key, mask) × N（【1.40 修复】逐竖井列的「界面里打开过」位掩码）。
         ClientPlayNetworking.registerGlobalReceiver(SmoothLift.LIFT_TONE_SYNC_CHANNEL, (client, handler, buf, responseSender) -> {
             String dimId = buf.readUtf(256);
             int n = buf.readVarInt();
@@ -835,6 +836,12 @@ public class SmoothLiftClient implements ClientModInitializer {
                 String close = buf.readUtf(128);
                 tones.put(key, new EscalatorSpeedData.LiftToneAudio(up, down, open, close));
             }
+            int m = buf.readVarInt();
+            final Map<Long, Integer> shaftEnabled = new HashMap<>();
+            for (int i = 0; i < m; i++) {
+                long key = buf.readLong();
+                shaftEnabled.put(key, buf.readVarInt());
+            }
             final ResourceKey<Level> dimKey;
             try {
                 dimKey = EscalatorSpeedManager.parseDimensionKey(dimId);
@@ -842,20 +849,28 @@ public class SmoothLiftClient implements ClientModInitializer {
                 return;
             }
             client.execute(() -> {
-                EscalatorSpeedManager.applyClientLiftTone(dimKey, tones);
+                EscalatorSpeedManager.applyClientLiftTone(dimKey, tones, shaftEnabled);
                 int count = tones.size();
-                LOGGER.info("[SmoothLift/LiftChime] 直梯楼层轨道提示音已同步（{}）：{} 条",
-                        dimKey.location(), count);
+                LOGGER.info("[SmoothLift/LiftChime] 直梯楼层轨道提示音已同步（{}）：{} 条（单独打开 {} 条）",
+                        dimKey.location(), count, shaftEnabled.size());
                 LiftToneSetupScreen.notifyToneDataChanged();
             });
         });
 
-        // 【1.39.1204】接收服务端同步的**电梯 BGM**（dimId → audioId）；写序同 buildLiftBgmPacket。
+        // 【1.39.1204 / 1.40】接收服务端同步的**电梯 BGM**：
+        //   dimId → 维度默认 audioId → volume → 逐列条数 → (key, audioId) × N。
+        //   写序同 EscalatorSpeedManager.buildLiftBgmPacket。
         ClientPlayNetworking.registerGlobalReceiver(SmoothLift.LIFT_BGM_SYNC_CHANNEL,
                 (client, handler, buf, responseSender) -> {
                     String dimId = buf.readUtf(256);
                     String audioId = buf.readUtf(128);
                     int bgmVolume = buf.readVarInt();
+                    int n = buf.readVarInt();
+                    final Map<Long, String> byShaft = new HashMap<>();
+                    for (int i = 0; i < n; i++) {
+                        long key = buf.readLong();
+                        byShaft.put(key, buf.readUtf(128));
+                    }
                     final ResourceKey<Level> dimKey;
                     try {
                         dimKey = EscalatorSpeedManager.parseDimensionKey(dimId);
@@ -863,7 +878,7 @@ public class SmoothLiftClient implements ClientModInitializer {
                         return;
                     }
                     client.execute(() -> {
-                        EscalatorSpeedManager.applyClientLiftBgm(dimKey, audioId, bgmVolume);
+                        EscalatorSpeedManager.applyClientLiftBgm(dimKey, audioId, bgmVolume, byShaft);
                         LiftBgmSetupScreen.notifyBgmDataChanged();
                     });
                 });

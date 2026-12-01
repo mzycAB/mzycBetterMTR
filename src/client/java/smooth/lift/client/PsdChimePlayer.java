@@ -279,6 +279,12 @@ public final class PsdChimePlayer {
     private static final Map<Long, Float> lastDoor = new HashMap<>();
 
     /**
+     * 【1.40 性能】每 tick 收集「这一 tick 还活着的门锚点」用的临时集合 —— 跨 tick 复用。
+     * 原来在 {@code onClientTick} 里每次 {@code new HashSet}，每秒 20 个，纯属白扔。
+     */
+    private static final Set<Long> seenScratch = new HashSet<>();
+
+    /**
      * 【1.15】等了一 tick 还没播出去的**关门**提示音：门锚点 → 请求（见 {@link #resumeClose}）。
      *
      * <p>为什么必须挂起一 tick：要把提示音的结尾对准「门关上」，就得知道门**还要走多久**，
@@ -1054,7 +1060,8 @@ public final class PsdChimePlayer {
         //    到站/进站播报（nearestPerRun / nearestInRun）把它们算进「本串最近」，
         //    铃声链路则被上面 / 下面几条 `!door.door()` 过滤掉 ——「幕墙不发声」由结构保证。
         long gameTime = mc.level.getGameTime();
-        Set<Long> seen = new HashSet<>();
+        Set<Long> seen = seenScratch;
+        seen.clear();
         // ★★【09-30 续 10】门提示音的距离口径**并回「按串算」**（用户点名「修成连在一起的门串
         //   播报，别走一半播报断了」）：快照里**每一扇**门照旧各调一次 detect（这一层的结构
         //   没动，见上一条），但实例每 tick 现算的距离不再是「本扇门」而是**本串里离玩家最近
@@ -1084,7 +1091,12 @@ public final class PsdChimePlayer {
             float prev = lastDoor.containsKey(door.key())
                     ? lastDoor.get(door.key()) : door.fraction();
             noteCycle(door, prev, door.fraction(), gameTime);
-            double dist = player.distanceTo(new Vec3(door.x(), door.y(), door.z()));
+            // ★【1.40 性能】直接算距离，不再每扇门 new 一个 Vec3（这是每 tick 对**所有**门跑的一趟）。
+            //   数值与 {@code player.distanceTo(new Vec3(...))} 完全一致（同一个 sqrt 公式）。
+            double dx = door.x() - player.x;
+            double dy = door.y() - player.y;
+            double dz = door.z() - player.z;
+            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
             detect(mc, door, prev, dist);
             lastDoor.put(door.key(), door.fraction());
         }

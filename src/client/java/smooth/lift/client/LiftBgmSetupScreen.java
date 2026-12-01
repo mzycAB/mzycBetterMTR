@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import smooth.lift.EscalatorSpeedData;
@@ -28,6 +29,18 @@ import java.util.List;
  *   <li>★ **没有默认音频**：右列**只有「不播」+ 已导入的 ogg**，没有「默认」那一行
  *       （用户点名「这个没有默认音频，要用户自己导入」）。导入目录固定
  *       {@code <存档>/MBM_Audio/lift/liftbgm}。</li>
+ * </ul>
+ *
+ * <h2>★★【1.40】作用范围：只作用于**这一条直梯**</h2>
+ * 用户原话：「石斧右键楼层轨道打开 ui 之后操作电梯 bgm，应该是只应用于这个轨道上的电梯的，
+ * 而不是所有电梯的。但是 ui 点击右上角同步按钮 或者 liftbgm 指令才是应用所有电梯。」
+ * <ul>
+ *   <li>页面构造时拿到右键那一格楼层轨道的坐标 ⇒ 算出**竖井列 key**（{@code liftToneKey(x, z)}，
+ *       同一条直梯的所有楼层轨道共享它）；</li>
+ *   <li>「选用 / 不播 / 导入并存为 BGM」都只写这一条竖井列（{@link SmoothLift#SET_LIFT_BGM_CHANNEL}
+ *       带上 key）；</li>
+ *   <li>右上角「同步所有」= 把这一条直梯此刻的值推给**本维度全部电梯**
+ *       （{@link SmoothLift#SYNC_SETTINGS_CHANNEL} 的 {@code liftbgm} 域）。</li>
  * </ul>
  *
  * <h2>反馈 / 小字</h2>
@@ -57,6 +70,8 @@ public class LiftBgmSetupScreen extends Screen {
     private static final int RIGHT_SPECIAL_ROWS = 1;
 
     private final Screen parent;
+    /** 【1.40】右键那一格楼层轨道的竖井列 key（= 这一条直梯的身份）。 */
+    private final long shaftKey;
 
     private final List<String> stored = new ArrayList<>();
     private final List<String> pending = new ArrayList<>();
@@ -68,9 +83,14 @@ public class LiftBgmSetupScreen extends Screen {
 
     private static volatile LiftBgmSetupScreen OPEN;
 
-    public LiftBgmSetupScreen(Screen parent) {
+    /**
+     * @param parent 从哪一页进来的（关闭时回到它）
+     * @param pos    石斧右键到的那一格楼层轨道（只用来算竖井列 key）
+     */
+    public LiftBgmSetupScreen(Screen parent, BlockPos pos) {
         super(Component.literal("选择电梯BGM"));
         this.parent = parent;
+        this.shaftKey = EscalatorSpeedManager.liftToneKey(pos.getX(), pos.getZ());
     }
 
     /** 服务端同步回来时刷新列表（界面还开着的情况下）。 */
@@ -118,6 +138,10 @@ public class LiftBgmSetupScreen extends Screen {
         // 右上角「打开文件夹」：本页读的就是 MBM_Audio/lift/liftbgm，按钮开同一个目录。
         addRenderableWidget(FolderOpenButton.of(this,
                 FolderOpenButton.audioPath(EscalatorSpeedManager.CAT_LIFT_BGM)));
+        // 【1.40】右上角「同步所有」：**这才是应用所有电梯**（用户点名）。
+        //   界面里逐条点的「选用」只作用于右键这一条直梯 ⇒ 这个按钮是把这条直梯的值推给全部。
+        addRenderableWidget(SyncPopupScreen.entryButton(this, "同步所有", "同步",
+                List.of(new SyncPopupScreen.Option("同步所有", this::syncAllShafts)), null));
 
         // 左列：本分类文件夹里还没入库的 OGG —— 点一下 = 导入存档并设为 BGM。
         for (int i = 0; i < pending.size(); i++) {
@@ -165,36 +189,55 @@ public class LiftBgmSetupScreen extends Screen {
         }
     }
 
-    /** 当前这一维度**生效**的 BGM（界面拿它打 ✓）。 */
+    /**
+     * 【1.40】这一条直梯**生效**的 BGM（界面拿它打 ✓）。
+     * 读的是「单独设置优先、否则维度默认」，与播放端 {@link LiftBgmPlayer} 同一个口径。
+     */
     private String currentValue() {
         Minecraft mc = Minecraft.getInstance();
         return mc.level == null
                 ? EscalatorSpeedData.LIFT_BGM_OFF
-                : EscalatorSpeedManager.getLiftBgmAudio(mc.level);
+                : EscalatorSpeedManager.getLiftBgmAudio(mc.level, shaftKey);
     }
 
-    /** 点右列：把本维度 BGM 设为 {「不播」/ 某段已导入的 ogg}。 */
+    /** 点右列：把**这一条直梯**的 BGM 设为 {「不播」/ 某段已导入的 ogg}。 */
     private void pick(String audioId) {
         FriendlyByteBuf buf = PacketByteBufs.create();
+        buf.writeLong(shaftKey);
         buf.writeUtf(audioId, 128);
         ClientPlayNetworking.send(SmoothLift.SET_LIFT_BGM_CHANNEL, buf);
         // 本地镜像立即跟上（服务端同步回来会再用权威值校准）。
         if (mcLevel() != null) {
-            EscalatorSpeedManager.applyClientLiftBgmLocal(mcLevel().dimension(), audioId);
+            EscalatorSpeedManager.applyClientLiftBgmLocal(mcLevel().dimension(), shaftKey, audioId);
         }
         init();
     }
 
-    /** 点左列：把文件夹里的 ogg 导入存档并直接设为 BGM（复用直梯那套导入通道）。 */
+    /** 右上角「同步所有」：把**这一条直梯**此刻的 BGM 推给本维度全部电梯。 */
+    private void syncAllShafts() {
+        String cur = currentValue();
+        FriendlyByteBuf buf = PacketByteBufs.create();
+        buf.writeUtf("liftbgm", 16);
+        buf.writeVarInt(0);
+        buf.writeBoolean(false);       // 只本维度（force = 所有维度是 -f 的口子）
+        buf.writeLong(shaftKey);
+        ClientPlayNetworking.send(SmoothLift.SYNC_SETTINGS_CHANNEL, buf);
+        if (mcLevel() != null) {
+            EscalatorSpeedManager.applyClientLiftBgmAllLocal(mcLevel().dimension(), cur);
+        }
+        init();
+    }
+
+    /** 点左列：把文件夹里的 ogg 导入存档并直接设为**这一条直梯**的 BGM（复用直梯那套导入通道）。 */
     private void importPending(String audioId) {
         FriendlyByteBuf buf = PacketByteBufs.create();
-        buf.writeLong(0L);                 // BGM 按维度存，不按竖井列；key 占位
+        buf.writeLong(shaftKey);           // 【1.40】BGM 只作用于这一条竖井列
         buf.writeUtf("bgm", 32);
         buf.writeUtf(audioId, 128);
         ClientPlayNetworking.send(SmoothLift.IMPORT_FOLDER_LIFT_TONE_CHANNEL, buf);
         pending.remove(audioId);
         if (mcLevel() != null) {
-            EscalatorSpeedManager.applyClientLiftBgmLocal(mcLevel().dimension(), audioId);
+            EscalatorSpeedManager.applyClientLiftBgmLocal(mcLevel().dimension(), shaftKey, audioId);
         }
         init();
     }

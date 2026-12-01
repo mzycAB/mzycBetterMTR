@@ -66,14 +66,14 @@ import java.util.Map;
  *         <li><b>素材层</b>（{@code LIFT_TONE_OFF} / {@code DEFAULT} / 某段 ogg）的粒度 =
  *             <b>本竖井列</b>（{@link EscalatorSpeedManager#liftToneKey(int, int)}）；
  *             界面点「不播」/「默认」/ 已存入的某段都落这一层。</li>
- *         <li><b>子开关层</b>（{@code isLiftToneEnabled}）的粒度 = <b>整个维度</b>
- *             （客户端镜像 {@code ClientDimensionData} 按 dimension 存）。</li>
+ *         <li><b>子开关层</b>的粒度：**两层** —— 逐列的「这条梯这一项被界面打开过」位
+ *             （{@link EscalatorSpeedData#liftToneEnabledByShaft}）优先；没位才回落
+ *             <b>整个维度</b>的子开关（{@code /lifthelp <项> on|off}）。</li>
  *       </ol></li>
- *   <li>⇒ 所以「不播」**只写素材层**（只哑掉这一条竖井列，**不许**顺手把整个维度关掉 ——
- *       那会连带把同维度其它直梯也弄哑）；而「默认」/ 玩家导入的素材会
- *       <b>顺带把子开关打开</b>（{@link #ensureToneEnabled}）—— 否则预设里那句
- *       {@code lifthelp open -f off} 会把闸门焊死，界面显示 ✓ 却不出声（LOG6 的观感）。
- *       子开关层的「关」现在只剩指令 {@code /lifthelp <项> off} 这一条路。</li>
+ *   <li>⇒ 所以「不播」**只写素材层 + 清掉本列那一位**（只哑这一条直梯，**不许**顺手把整个维度关掉）；
+ *       而「默认」/ 玩家导入的素材**只给本列这一位置 1**（{@link #ensureToneEnabled}）——
+ *       ★【1.40 修复】旧实现在这里把**维度子开关**打开，等于在这条梯上点一下、全维度都被改了
+ *       （用户点名要修的就是这个）。维度子开关现在**只有指令**能动。</li>
  * </ul>
  *
  * <ul>
@@ -329,10 +329,11 @@ public class LiftToneSetupScreen extends Screen {
         //   ★ BGM 是「移动时循环播放」的 BGM，**也有自己的音量框**（用户点名，
         //      "就像开门声音一样的输入框"，1~1000，100 = 原始音量）。
         //   输入框走同一个落地路径：行键 "bgm"、通道 SET_LIFT_TONE_VOLUME_CHANNEL。
+        //   【1.40】二级页要带上**右键这一格**的坐标：那里改的 BGM 只作用于这一条直梯。
         addRenderableWidget(Button.builder(Component.literal("电梯BGM设置…"),
                         button -> {
                             applyMainVolumes();
-                            Minecraft.getInstance().setScreen(new LiftBgmSetupScreen(this));
+                            Minecraft.getInstance().setScreen(new LiftBgmSetupScreen(this, pos));
                         })
                 .bounds(mainRowStartX(), y, BTN_W, 20)
                 .build());
@@ -535,17 +536,18 @@ public class LiftToneSetupScreen extends Screen {
     /**
      * 当前竖井列、这一项**实际生效**的 audioId（界面拿它打 ✓）。
      *
-     * <p>★【09-29 · 二改】多一层**闸门折返**：本维度这项子开关关着时（指令
-     * {@code /lifthelp <项> off}，或预设里那句 {@code lifthelp <项> -f off} 关掉的），
-     * 播放端第一道门就整项跳过（{@code LiftChimePlayer#liftToneCustomId}）——
-     * 此时**素材设成什么都不会出声**，界面就该如实显示成「不播」，
-     * 而不是让「默认」打着 ✓ 却不响（这正是 LOG6 那个观感）。
+     * <p>★【09-29 · 二改】多一层**闸门折返**：闸门关着时素材设成什么都不会出声，界面就如实显示成「不播」。
      *
-     * <p>⇒ 子开关关 → 返回 {@link EscalatorSpeedData#LIFT_TONE_OFF}；否则返回素材层的值
-     * （镜像里没有 → 默认）。
+     * <p>★★【1.40 修复】闸门从「只有维度子开关」变成**两层**（与素材表对称）：
+     * 「这条直梯这一项被界面打开过」{@code ||}「维度子开关开着」——
+     * 走 {@link EscalatorSpeedManager#isLiftToneEnabled(Level, long, String)}，
+     * 与播放端 {@code LiftChimePlayer#liftToneCustomId} **同一条判据**（两处必须一致，
+     * 否则又会出现「界面 ✓、实际不响」）。
+     *
+     * <p>⇒ 闸门关 → 返回 {@link EscalatorSpeedData#LIFT_TONE_OFF}；否则返回素材层的值（镜像里没有 → 默认）。
      */
     private String currentValue(Level level, String which) {
-        if (level != null && !EscalatorSpeedManager.isLiftToneEnabled(level, which)) {
+        if (level != null && !EscalatorSpeedManager.isLiftToneEnabled(level, key, which)) {
             return EscalatorSpeedData.LIFT_TONE_OFF;
         }
         EscalatorSpeedData.LiftToneAudio tone =
@@ -563,37 +565,30 @@ public class LiftToneSetupScreen extends Screen {
     /**
      * 【09-29】★★ 在 UI 里给某一项选了**会出声**的素材 = 用户想听这一项。
      *
-     * <p>但「能不能出声」还取决于**本维度该项的子开关**（= 闸门）：它关着时，播放端
-     * 第一道门就把这一项整个跳过（见 {@code LiftChimePlayer#liftToneCustomId}），
-     * 素材设成什么都不会响。而这个闸门可能被**旧版预设**的写法关掉
-     * （简单/空白港铁预设里那句 `lifthelp open -f off` 落到的是子开关层，不是素材层；
-     * 用户报的「直梯 ui 调整开关门声音无反应」就是这个，LOG5 实证）。
+     * <p>★★【1.40 修复】这一步**只给这一条直梯这一项置「打开」位**，**绝不碰维度子开关**
+     * （用户点名：「直梯提示音的子开关（选素材时被顺带改掉）这个修复就行」）。
      *
-     * <p>⇒ 选素材时若闸门是关的，**就一并把它打开**。状态行会如实写出这一动作，
-     * 不做静默魔法。
+     * <p>旧实现在这里发 {@code SET_LIFT_TONE_SWITCH_CHANNEL} 把**整个维度**的该项开关打开 ——
+     * 在这条梯上点一下，别的直梯的开关也被改了。现在这一位由服务端的
+     * {@code SET_LIFT_TONE_CHANNEL} 顺手写（选了真实素材 ⇒ 置位），本地镜像这里同步一下即时回显。
      *
-     * <p>★★【09-29 · 二改】那只手动的「开关」按钮删掉之后，**这里是界面把闸门打开的
-     * 唯一出口**（另一个出口是「不播」—— 但它只写素材层，不碰闸门）。想再关回整个维度，
-     * 用指令 {@code /lifthelp <项> off}；界面只负责把「选了素材就该出声」这条路铺平。
+     * <p>★ 与「不播」的区别：「不播」是**素材层**的取值（这一条竖井列没东西可播），并把这一位清掉
+     * ⇒ 回到「跟维度子开关」；真实素材则这一位置 1 ⇒ 即使维度子开关关着，**这条梯**也能响
+     * （真·全维度静音管不到它，除非指令把位一起清掉，见 {@code /lifthelp <项> off}）。
      *
-     * <p>★ 与「不播」的区别：「不播」是**素材层**的一个取值（这一条竖井列没东西可播），
-     * 它**不动**闸门 —— 所以 {@code pick(..., LIFT_TONE_OFF, ...)} 不调本方法。
-     * 两层粒度不同（素材层 = 本竖井列、子开关层 = 整个维度），详见类注释。
-     *
-     * @return 真的替用户打开了闸门 → true（调用方据此改状态行）
+     * @param audible 选的是不是「会出声」的素材（默认 / 不播 → false）
+     * @return 原本这条梯这一项是「被挡住的」（现在被打开了）→ true（调用方据此改状态行）
      */
-    private boolean ensureToneEnabled(String which) {
+    private boolean ensureToneEnabled(String which, boolean audible) {
         Level level = mcLevel();
-        if (level == null || isToneEnabled(which)) {
+        if (level == null || !audible) {
             return false;
         }
-        FriendlyByteBuf buf = PacketByteBufs.create();
-        buf.writeUtf(which, 32);
-        buf.writeBoolean(true);
-        ClientPlayNetworking.send(SmoothLift.SET_LIFT_TONE_SWITCH_CHANNEL, buf);
-        // 本地镜像立即跟上（服务端的权威值随后整表覆盖回来）
-        EscalatorSpeedManager.applyClientLiftToneSwitchLocal(level.dimension(), which, true);
-        return true;
+        boolean wasBlocked = !isToneEnabled(which);
+        // 【1.40 修复】只翻**这一条竖井列**的位（幂等：已经是 1 也无所谓）；
+        //   服务端在收到 SET_LIFT_TONE_CHANNEL / IMPORT_FOLDER_LIFT_TONE_CHANNEL 时同样落库。
+        EscalatorSpeedManager.applyClientLiftToneShaftSwitchLocal(level.dimension(), key, which, true);
+        return wasBlocked;
     }
 
     /** 点左列某一行：从文件夹导入并设为这一项。 */
@@ -603,9 +598,10 @@ public class LiftToneSetupScreen extends Screen {
         buf.writeUtf(which, 32);
         buf.writeUtf(audioId, 128);
         ClientPlayNetworking.send(SmoothLift.IMPORT_FOLDER_LIFT_TONE_CHANNEL, buf);
-        boolean unblocked = ensureToneEnabled(which);
+        // 【1.40 修复】导入的是真实素材 ⇒ **只给这条直梯**置「打开」位（服务端落库）。
+        boolean unblocked = ensureToneEnabled(which, true);
         setStatus("正在从文件夹导入并设为「" + liftToneTitle(which) + "」：" + truncate(audioId, 16)
-                + (unblocked ? "（这一项在本维度原本是关的，已一并打开开关）" : ""));
+                + (unblocked ? "（这条直梯的这一项已一并打开）" : ""));
     }
 
     /**
@@ -613,8 +609,10 @@ public class LiftToneSetupScreen extends Screen {
      *
      * <p>★【09-29 · 二改】原来这里还有一个「开关哨兵」分支（{@code TOGGLE_SENTINEL} →
      * 切换子开关）—— 那只按钮已随用户点名整行删掉，哨兵与 {@code toggleToneEnabled} 一并清除。
-     * 现在「关」＝ 选「不播」（素材层，只哑这一条竖井列），「开」＝ 选「默认」/导入素材
-     * （顺带把维度的子开关打开，见 {@link #ensureToneEnabled}）。
+     *
+     * <p>★★【1.40 修复】「开」现在只作用于**这一条直梯**：选真实素材 ⇒ 服务端给这条竖井列的这一项
+     * 置「打开」位（见 {@link #ensureToneEnabled}），**不再写维度子开关**；
+     * 「关」＝ 选「不播」（素材层 + 清掉那一位）。
      */
     private void pick(String which, String audioId, boolean fromFolder) {
         if (fromFolder) {
@@ -627,12 +625,26 @@ public class LiftToneSetupScreen extends Screen {
         buf.writeUtf(audioId, 128);
         ClientPlayNetworking.send(SmoothLift.SET_LIFT_TONE_CHANNEL, buf);
         String label = audioLabel(audioId);
-        // 【09-29】选「会出声」的素材 = 要听这一项 ⇒ 闸门若关着就一并打开（详见 ensureToneEnabled）。
-        //   ★「不播」走的是素材层、**不动**闸门 —— 它只哑这一条竖井列，不该连带其它直梯。
-        boolean unblocked = !EscalatorSpeedData.LIFT_TONE_OFF.equals(audioId) && ensureToneEnabled(which);
+        // 【1.40 修复】选「会出声」的素材 ⇒ **只把这条直梯**这一位置 1（「不播」/「默认」= 清位）。
+        boolean unblocked = ensureToneEnabled(which,
+                !EscalatorSpeedData.LIFT_TONE_OFF.equals(audioId)
+                        && !EscalatorSpeedData.LIFT_TONE_DEFAULT.equals(audioId));
+        if (!unblocked && ensureToneCleared(which, audioId)) {
+            // 「不播」/「默认」：本地把这一位清掉（服务端收到 SET_LIFT_TONE_CHANNEL 时同样会清）
+            Level level = mcLevel();
+            if (level != null) {
+                EscalatorSpeedManager.applyClientLiftToneShaftSwitchLocal(level.dimension(), key, which, false);
+            }
+        }
         setStatus("已选择「" + liftToneTitle(which) + "」：" + truncate(label, 20)
-                + (unblocked ? "（这一项在本维度原本是关的，已一并打开开关）" : ""));
+                + (unblocked ? "（这条直梯的这一项已一并打开）" : ""));
         refreshAllAfterPick(which, audioId);
+    }
+
+    /** 【1.40 修复】这次选的是不是「不播 / 默认」（= 要清掉这条直梯的「打开」位）。 */
+    private static boolean ensureToneCleared(String which, String audioId) {
+        return EscalatorSpeedData.LIFT_TONE_OFF.equals(audioId)
+                || EscalatorSpeedData.LIFT_TONE_DEFAULT.equals(audioId);
     }
 
     /** 【1.28】从存档移除一段**本页分类**的音频（服务端会同时解绑引用它的那些直梯）。 */
@@ -646,10 +658,14 @@ public class LiftToneSetupScreen extends Screen {
         init();
     }
 
-    /** 【1.46】当前维度这项子开关是否开着（镜像里没有 → 默认开）。 */
+    /**
+     * 【1.40 修复】这条直梯这一项现在放不放行（= 逐列位 或 维度子开关，两层）。
+     *
+     * <p>与 {@link #currentValue}、播放端 {@code LiftChimePlayer#liftToneCustomId} 同一条判据。
+     */
     private boolean isToneEnabled(String which) {
         Minecraft mc = Minecraft.getInstance();
-        return mc.level == null || EscalatorSpeedManager.isLiftToneEnabled(mc.level, which);
+        return mc.level == null || EscalatorSpeedManager.isLiftToneEnabled(mc.level, key, which);
     }
 
     private Level mcLevel() {

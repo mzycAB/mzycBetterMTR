@@ -189,6 +189,13 @@ public final class LiftChimePlayer {
      */
     private static final Map<Long, MtrLiftAccess.Move> lastMove = new HashMap<>();
 
+    /**
+     * 【1.40 性能】每 tick 用来「记住这一 tick 还活着的直梯 id」的临时集合 —— 跨 tick 复用，
+     * 免得每秒新建 20 个 {@link HashSet}（之前在 {@code onClientTick} 里每次 {@code new}）。
+     * 只在本类主线程里用，用完下一 tick 先 {@code clear()}。
+     */
+    private static final Set<Long> seenScratch = new HashSet<>();
+
     // ------------------------------------------------------------------
     // 连播排期（同一时刻只有一条排期：新的跳变会顶掉旧的）
     // ------------------------------------------------------------------
@@ -283,13 +290,20 @@ public final class LiftChimePlayer {
         }
         Vec3 player = mc.player.position();
         MtrLiftAccess.LiftView nearest = null;
-        double nearestDist = Double.MAX_VALUE;
-        Set<Long> seen = new HashSet<>();
+        // ★【1.40 性能】选最近那条用**平方距离**：省掉每条直梯一次 {@code new Vec3} 分配与一次 sqrt
+        //   （外层每 tick 跑两遍这个循环 —— 提示音一遍、BGM 一遍）。平方距离与真实距离同序，
+        //   只对最终选中的那条开一次方（它只用于日志里的距离）。
+        double nearestSqr = Double.MAX_VALUE;
+        Set<Long> seen = seenScratch;
+        seen.clear();
         for (MtrLiftAccess.LiftView lift : lifts) {
             seen.add(lift.id());
-            double dist = player.distanceTo(new Vec3(lift.x(), lift.y(), lift.z()));
-            if (dist < nearestDist) {
-                nearestDist = dist;
+            double dx = lift.x() - player.x;
+            double dy = lift.y() - player.y;
+            double dz = lift.z() - player.z;
+            double distSqr = dx * dx + dy * dy + dz * dz;
+            if (distSqr < nearestSqr) {
+                nearestSqr = distSqr;
                 nearest = lift;
             }
         }
@@ -297,6 +311,7 @@ public final class LiftChimePlayer {
             reset();
             return;
         }
+        double nearestDist = Math.sqrt(nearestSqr);
 
         // 3) 记录/更新每条直梯的状态（先全部更新，再单独看最近那条的跳变）。
         for (MtrLiftAccess.LiftView lift : lifts) {
@@ -477,15 +492,20 @@ public final class LiftChimePlayer {
         if (mc.level == null) {
             return null;
         }
-        // 【1.46】维度默认子开关（总开关 /lifthelp 在外层 onClientTick 已查）
-        if (!EscalatorSpeedManager.isLiftToneEnabled(mc.level, which)) {
+        // ① 这条直梯（竖井列）的身份：先算出来，「闸门」也要按它判（见下一条）
+        long key = EscalatorSpeedManager.liftToneKeyNear(lift.x(), lift.z());
+        // 【1.46 / 1.40 修复】闸门 = **逐列位** 或 **维度子开关**（两层，与素材表对称）。
+        //   · 界面里给这条梯选过真实素材 ⇒ 这一位置 1 ⇒ 放行（**不影响**别的直梯）；
+        //   · 没位 ⇒ 回落维度子开关（`/lifthelp <项> on|off` 与预设走的那一层）。
+        //   旧实现只看维度子开关，于是界面为了让它出声只能去改**整个维度**的开关
+        //   （用户点名「选素材时被顺带改掉」，这次修复就是把那条全局写入删掉、换成这一位）。
+        if (!EscalatorSpeedManager.isLiftToneEnabled(mc.level, key, which)) {
             return SWITCH_OFF_SENTINEL;
         }
-        // ① 这条直梯的单独设置
-        long key = EscalatorSpeedManager.liftToneKeyNear(lift.x(), lift.z());
+        // ③ 这条直梯的单独设置
         EscalatorSpeedData.LiftToneAudio tone = EscalatorSpeedManager.getClientLiftTone(mc.level, key);
         String value = EscalatorSpeedManager.toneField(tone, which);
-        // ② default（含「没这一项」）= 跟维度默认
+        // ④ default（含「没这一项」）= 跟维度默认
         if (value == null || value.isEmpty() || EscalatorSpeedData.LIFT_TONE_DEFAULT.equals(value)) {
             value = EscalatorSpeedManager.getLiftToneAudio(mc.level, which);
         }
