@@ -208,8 +208,6 @@ public class SmoothLift implements ModInitializer {
     public static final ResourceLocation SET_LIFT_CHIME_VOLUME_CHANNEL = new ResourceLocation("smoothlift", "set_lift_chime_volume");
     /** 【1.48】客户端 -> 服务端：设置某一项（up/down/open/close）的**单项音量**（石斧 UI 列表输入框 = /lifthelploud up|down|open|close）。 */
     public static final ResourceLocation SET_LIFT_TONE_VOLUME_CHANNEL = new ResourceLocation("smoothlift", "set_lift_tone_volume");
-    /** 【1.46】客户端 -> 服务端：设置某类提示音（up/down/chime）的**维度默认子开关**（石斧 UI 开关）。 */
-    public static final ResourceLocation SET_LIFT_TONE_SWITCH_CHANNEL = new ResourceLocation("smoothlift", "set_lift_tone_switch");
     /** 【1.45】客户端 -> 服务端：把 MBM_Audio 里的一个 OGG 导入并存为某条直梯的某一项提示音。 */
     public static final ResourceLocation IMPORT_FOLDER_LIFT_TONE_CHANNEL = new ResourceLocation("smoothlift", "import_folder_lift_tone");
     /** 【1.45】服务端 -> 客户端：同步「竖井列 → 直梯提示音」表（小包，不含音频字节）。 */
@@ -920,6 +918,13 @@ public class SmoothLift implements ModInitializer {
             server.execute(() -> {
                 ServerLevel level = player.getLevel();
                 if (EscalatorSpeedManager.setServerLiftTone(level, key, which, audioId)) {
+                    // 【1.40 修复·同步 1.20.4】选了真素材 ⇒ 只给**这一条直梯**这一项置「界面里打开过」
+                    //   位；选「默认素材」/「不播」⇒ 清位回落维度子开关。
+                    //   ★ 这里**绝不碰维度子开关**（旧行为就是在这里把整个维度打开了 —— 用户点名的 bug）。
+                    String id = EscalatorSpeedData.normalizeLiftToneAudio(audioId);
+                    boolean audible = !EscalatorSpeedData.LIFT_TONE_OFF.equals(id)
+                            && !EscalatorSpeedData.LIFT_TONE_DEFAULT.equals(id);
+                    EscalatorSpeedManager.setLiftToneShaftEnabled(level, key, which, audible);
                     noteUiResult(player, true);
                     EscalatorSpeedManager.syncLiftToneToAll(server);
                 } else {
@@ -928,26 +933,10 @@ public class SmoothLift implements ModInitializer {
             });
         });
 
-        // 【1.46】石斧 UI 里的「三类提示音开关」：改的是**维度默认子开关**（总开关 /lifthelp 之外
-        //   各自还能再关一层）。buf 顺序：which(utf), enabled(boolean)。
-        SLNet.registerServer(SET_LIFT_TONE_SWITCH_CHANNEL, (server, player, handler, buf, responseSender) -> {
-            String which = buf.readUtf(32);
-            boolean enabled = buf.readBoolean();
-            server.execute(() -> {
-                if (!"up".equals(which) && !"down".equals(which)
-                        && !"open".equals(which) && !"close".equals(which)) {
-                    noteUiResult(player, false);
-                    return;
-                }
-                ServerLevel level = player.getLevel();
-                EscalatorSpeedManager.setDefaultLiftToneEnabled(level, which, enabled);
-                // 【09-29 LOG6】「打开」= 用户要听得到：素材若还是「不播」，这一下也一并放行
-                //   （见 healLiftToneOffAudio 那段说明；不做静默魔法，回执里写出来）。
-                boolean healed = enabled && healLiftToneOffAudio(level, which);
-                noteUiResult(player, true);
-                EscalatorSpeedManager.syncLiftChimeToAll(server);
-            });
-        });
+        // 【1.40 修复·同步 1.20.4】原【1.46】的 SET_LIFT_TONE_SWITCH_CHANNEL 已**整条删除**：
+        //   那个包写的是**维度**子开关，界面里选素材时顺带把整个维度打开了（用户点名的 bug）。
+        //   现在界面只写逐竖井列的位（随 SET_LIFT_TONE / IMPORT_FOLDER_LIFT_TONE 一起落库），
+        //   维度子开关只由 /lifthelp 指令改（见 EscalatorSpeedManager#setDefaultLiftToneEnabled）。
 
         // 【1.48】石斧 UI 主界面「设置默认音量」：= /lifthelploud <音量>（共用默认，三项跟随）。
         //   buf 顺序：volume(VarInt)
@@ -995,13 +984,13 @@ public class SmoothLift implements ModInitializer {
             String fileName = buf.readUtf(128);
             server.execute(() -> {
                 ServerLevel level = player.getLevel();
-                // 【1.39.11182】电梯 BGM 复用同一条「选中即导入」通道：
-                //   which = "bgm" 时 key 不参与（BGM 是按维度一份，不是按竖井列），
-                //   导入到 MBM_Audio/lift/liftbgm 后直接设为这一维度的 BGM。
+                // 【1.39.11182 / 1.40 修复】电梯 BGM 复用同一条「选中即导入」通道：
+                //   which = "bgm" 时导入到 MBM_Audio/lift/liftbgm，然后**只设这一条直梯**的 BGM
+                //   （1.40 起 BGM 与提示音同粒度，key 就是竖井列；旧注释「BGM 按维度一份」已失效）。
                 if ("bgm".equals(which)) {
                     String bgmProblem = EscalatorSpeedManager.importAudioToStore(
                             level, EscalatorSpeedManager.CAT_LIFT_BGM, fileName);
-                    if (bgmProblem == null && EscalatorSpeedManager.setLiftBgmAudio(level, fileName)) {
+                    if (bgmProblem == null && EscalatorSpeedManager.setLiftBgmAudio(level, key, fileName)) {
                         noteUiResult(player, true);
                         EscalatorSpeedManager.syncAudioToAll(server);
                         EscalatorSpeedManager.syncLiftBgmToAll(server);
@@ -1015,6 +1004,9 @@ public class SmoothLift implements ModInitializer {
                         level, EscalatorSpeedManager.liftToneCategory(which), fileName);
                 if (problem == null) {
                     if (EscalatorSpeedManager.setServerLiftTone(level, key, which, fileName)) {
+                        // 【1.40 修复·同步 1.20.4】导入的是真实素材 ⇒ 只给**这一条直梯**这一项置「打开」位
+                        //   （不碰维度子开关）。
+                        EscalatorSpeedManager.setLiftToneShaftEnabled(level, key, which, true);
                         noteUiResult(player, true);
                         EscalatorSpeedManager.syncAudioToAll(server);
                         EscalatorSpeedManager.syncLiftToneToAll(server);
@@ -1028,13 +1020,17 @@ public class SmoothLift implements ModInitializer {
             });
         });
 
-        // 【1.39.11182】电梯 BGM：石斧直梯 UI 里的「选用 / 不播」。
-        //   buf 顺序：audioId(utf)；成败只记进「本次界面会话」，退出 UI 时统一回「UI执行成功/失败」。
+        // 【1.39.11182 / 1.40 修复】电梯 BGM：石斧直梯 UI 里的「选用 / 不播」。
+        //   buf 顺序：shaftKey(long), audioId(utf)；成败只记进「本次界面会话」，退出 UI 时统一回
+        //   「UI执行成功/失败」。
+        //   ★ 1.40 起带上**竖井列 key**：UI（右键楼层轨道）只改这一条直梯；右上角「同步所有」
+        //     走另一条通道（SYNC_SETTINGS_CHANNEL 的 liftbgm 域）。
         SLNet.registerServer(SET_LIFT_BGM_CHANNEL, (server, player, handler, buf, responseSender) -> {
+            long shaftKey = buf.readLong();
             String audioId = buf.readUtf(128);
             server.execute(() -> {
                 ServerLevel level = player.getLevel();
-                if (EscalatorSpeedManager.setLiftBgmAudio(level, audioId)) {
+                if (EscalatorSpeedManager.setLiftBgmAudio(level, shaftKey, audioId)) {
                     noteUiResult(player, true);
                     EscalatorSpeedManager.syncLiftBgmToAll(server);
                 } else {
@@ -3351,8 +3347,10 @@ public class SmoothLift implements ModInitializer {
             return 1;
         }
         ServerLevel level = source.getLevel();
-        LOGGER.info("[SmoothLift/LiftBgm] 当前电梯 BGM（{}）：{}",
-                level.dimension().location(), EscalatorSpeedManager.getLiftBgmAudio(level));
+        LOGGER.info("[SmoothLift/LiftBgm] 当前电梯 BGM（{}）：默认={}，单独设置 {} 条",
+                level.dimension().location(),
+                EscalatorSpeedManager.getLiftBgmAudio(level),
+                EscalatorSpeedManager.getServerData(level).liftBgmByShaft.size());
         source.sendSuccess(new net.minecraft.network.chat.TextComponent("指令执行成功"), false);
         return 1;
     }
@@ -3377,7 +3375,7 @@ public class SmoothLift implements ModInitializer {
         return builder.buildFuture();
     }
 
-    /** /liftbgm <名字>（本维度）/ -f <名字>（所有维度）：校验 → 落地 → 同步 → 统一回执。 */
+    /** /liftbgm <名字>：**所有电梯**的 BGM 都改成这一段（-f = 所有维度）。 */
     private static int liftBgmApply(CommandContext<CommandSourceStack> context, boolean forceAll) {
         CommandSourceStack source = context.getSource();
         if (source == null) {
@@ -3391,7 +3389,88 @@ public class SmoothLift implements ModInitializer {
         }
         if (forceAll) {
             EscalatorSpeedManager.setLiftBgmAudioAll(source.getServer(), name);
-        } else if (!EscalatorSpeedManager.setLiftBgmAudio(level, name)) {
+        } else {
+            EscalatorSpeedManager.setLiftBgmAudioForAllShafts(level, name);
+        }
+        EscalatorSpeedManager.syncLiftBgmToAll(source.getServer());
+        source.sendSuccess(new net.minecraft.network.chat.TextComponent("指令执行成功"), false);
+        return 1;
+    }
+
+    /** /liftbgm <X> to <Y>：把 BGM 正好是 X 的电梯改成 Y（-f = 所有维度）。 */
+    private static int liftBgmFromTo(CommandContext<CommandSourceStack> context, boolean forceAll) {
+        CommandSourceStack source = context.getSource();
+        if (source == null) {
+            return 1;
+        }
+        ServerLevel level = source.getLevel();
+        String from = StringArgumentType.getString(context, "name");
+        String to = StringArgumentType.getString(context, "target");
+        if (!EscalatorSpeedManager.isValidLiftBgmAudio(level, from)
+                || !EscalatorSpeedManager.isValidLiftBgmAudio(level, to)) {
+            source.sendFailure(new net.minecraft.network.chat.TextComponent("指令执行失败"));
+            return 0;
+        }
+        int changed;
+        if (forceAll) {
+            changed = 0;
+            for (ServerLevel other : source.getServer().getAllLevels()) {
+                changed += EscalatorSpeedManager.replaceLiftBgmAudio(other, from, to);
+            }
+        } else {
+            changed = EscalatorSpeedManager.replaceLiftBgmAudio(level, from, to);
+        }
+        if (changed <= 0) {
+            // 没有任何电梯在用这一段 —— 这次「换」什么也没换，按失败回执
+            source.sendFailure(new net.minecraft.network.chat.TextComponent("指令执行失败"));
+            return 0;
+        }
+        EscalatorSpeedManager.syncLiftBgmToAll(source.getServer());
+        source.sendSuccess(new net.minecraft.network.chat.TextComponent("指令执行成功"), false);
+        return 1;
+    }
+
+    /** /liftbgm off：**所有电梯**取消 BGM（= 取消使用，不删存档里的 ogg）。 */
+    private static int liftBgmOff(CommandContext<CommandSourceStack> context, boolean forceAll) {
+        CommandSourceStack source = context.getSource();
+        if (source == null) {
+            return 1;
+        }
+        if (forceAll) {
+            for (ServerLevel level : source.getServer().getAllLevels()) {
+                EscalatorSpeedManager.clearLiftBgmAudio(level, null);
+            }
+        } else {
+            EscalatorSpeedManager.clearLiftBgmAudio(source.getLevel(), null);
+        }
+        EscalatorSpeedManager.syncLiftBgmToAll(source.getServer());
+        source.sendSuccess(new net.minecraft.network.chat.TextComponent("指令执行成功"), false);
+        return 1;
+    }
+
+    /** /liftbgm off <X>：只取消「BGM 正好是 X」的那些电梯的 BGM（不删存档里的 ogg）。 */
+    private static int liftBgmOffOf(CommandContext<CommandSourceStack> context, boolean forceAll) {
+        CommandSourceStack source = context.getSource();
+        if (source == null) {
+            return 1;
+        }
+        ServerLevel level = source.getLevel();
+        String name = StringArgumentType.getString(context, "name");
+        if (!EscalatorSpeedManager.isValidLiftBgmAudio(level, name)) {
+            source.sendFailure(new net.minecraft.network.chat.TextComponent("指令执行失败"));
+            return 0;
+        }
+        int changed;
+        if (forceAll) {
+            changed = 0;
+            for (ServerLevel other : source.getServer().getAllLevels()) {
+                changed += EscalatorSpeedManager.clearLiftBgmAudio(other, name);
+            }
+        } else {
+            changed = EscalatorSpeedManager.clearLiftBgmAudio(level, name);
+        }
+        if (changed <= 0) {
+            // 没有电梯在用这一段 ⇒ 没什么可取消的，按失败回执
             source.sendFailure(new net.minecraft.network.chat.TextComponent("指令执行失败"));
             return 0;
         }
@@ -5710,6 +5789,7 @@ public class SmoothLift implements ModInitializer {
         return switch (domain) {
             case "esc" -> syncEscalator(server, level, scope, force, BlockPos.of(key));
             case "lift" -> syncLift(server, level, scope, force, key);
+            case "liftbgm" -> syncLiftBgm(server, level, force, key);
             case "psd" -> syncPsd(server, level, scope, force, key);
             case "train" -> syncTrain(server, level, scope, force, key);
             case "zhaji" -> syncZhaji(server, level, scope, force, key);
@@ -5835,6 +5915,28 @@ public class SmoothLift implements ModInitializer {
     }
 
     /** 【1.55】直梯域同步。{@code key} = 那条直梯的竖井列 key。 */
+    /**
+     * 【1.40 修复·同步 1.20.4】电梯 BGM 域同步 —— 界面「电梯BGM设置…」页右上角那个「同步所有」。
+     *
+     * <p>★ 用户点名：这个按钮**才是应用所有电梯**（石斧界面里逐条点的「选用」只作用于
+     * 右键那一条直梯）。做法 = 取这一条直梯此刻生效的值，写成维度默认 + 清空逐列设置。
+     *
+     * <p>{@code force} = 连**所有维度**一起改（界面上不出现这个分支，留作 {@code -f} 的等价口子）。
+     */
+    private static String syncLiftBgm(MinecraftServer server, ServerLevel level, boolean force, long key) {
+        String id = EscalatorSpeedManager.getLiftBgmAudio(level, key);
+        if (force) {
+            EscalatorSpeedManager.setLiftBgmAudioAll(server, id);
+        } else {
+            EscalatorSpeedManager.setLiftBgmAudioForAllShafts(level, id);
+        }
+        EscalatorSpeedManager.syncLiftBgmToAll(server);
+        String label = EscalatorSpeedData.LIFT_BGM_OFF.equals(id) ? "不播" : audioLabel(id);
+        return force
+                ? "已强制同步电梯BGM：" + label + " —— 所有维度的全部电梯都改成这一段"
+                : "已同步电梯BGM：" + label + " —— 本维度全部电梯都改成这一段";
+    }
+
     private static String syncLift(MinecraftServer server, ServerLevel level,
                                    int scope, boolean force, long key) {
         String[] whichs;
@@ -6317,20 +6419,44 @@ public class SmoothLift implements ModInitializer {
             .then(futiHelpMusicForce("-f"))
         );
 
-        // 【1.39.11182】/liftbgm：**电梯 BGM** —— 电梯移动时循环播放的那一段 ogg。
+        // 【1.40 修复·同步 1.20.4】/liftbgm：**电梯 BGM** —— 电梯移动时循环播放的那一段 ogg。
         //   ★ 没有默认音频（用户点名）：名字必须是 MBM_Audio/lift/liftbgm 里导入过的素材；
         //     off / none = 不播；default 不是本功能的合法取值。
-        //   （无参数）   -> 显示当前设置   <名字> -> 本维度   -f <名字> -> 所有维度
+        //   （无参数）       -> 显示当前设置（只写日志）
+        //   <名字>           -> 所有电梯的 BGM = 这一段
+        //   <X> to <Y>       -> 把 BGM 正好是 X 的电梯改成 Y
+        //   off              -> 所有电梯取消 BGM（取消使用，不删文件）
+        //   off <X>          -> BGM 正好是 X 的电梯取消 BGM（取消使用，不删文件）
+        //   -f …             -> 同上，但**所有维度**一起改
+        //   ★ 字面量是 off（早期叫 delete）：delete 读起来像删文件，而它只是取消使用。
         //   ★ 反馈与其它指令同一口径：只回「指令执行成功 / 指令执行失败」，不多写一个字。
         dispatcher.register(Commands.literal("liftbgm")
             .executes(SmoothLift::liftBgmShow)
             .then(Commands.argument("name", StringArgumentType.string())
                 .suggests((ctx, builder) -> SmoothLift.liftBgmNameSuggestions(ctx, builder))
-                .executes(context -> liftBgmApply(context, false)))
+                .executes(context -> liftBgmApply(context, false))
+                .then(Commands.literal("to")
+                    .then(Commands.argument("target", StringArgumentType.string())
+                        .suggests((ctx, builder) -> SmoothLift.liftBgmNameSuggestions(ctx, builder))
+                        .executes(context -> liftBgmFromTo(context, false)))))
+            .then(Commands.literal("off")
+                .executes(context -> liftBgmOff(context, false))
+                .then(Commands.argument("name", StringArgumentType.string())
+                    .suggests((ctx, builder) -> SmoothLift.liftBgmNameSuggestions(ctx, builder))
+                    .executes(context -> liftBgmOffOf(context, false))))
             .then(Commands.literal("-f")
                 .then(Commands.argument("name", StringArgumentType.string())
                     .suggests((ctx, builder) -> SmoothLift.liftBgmNameSuggestions(ctx, builder))
-                    .executes(context -> liftBgmApply(context, true))))
+                    .executes(context -> liftBgmApply(context, true))
+                    .then(Commands.literal("to")
+                        .then(Commands.argument("target", StringArgumentType.string())
+                            .suggests((ctx, builder) -> SmoothLift.liftBgmNameSuggestions(ctx, builder))
+                            .executes(context -> liftBgmFromTo(context, true)))))
+                .then(Commands.literal("off")
+                    .executes(context -> liftBgmOff(context, true))
+                    .then(Commands.argument("name", StringArgumentType.string())
+                        .suggests((ctx, builder) -> SmoothLift.liftBgmNameSuggestions(ctx, builder))
+                        .executes(context -> liftBgmOffOf(context, true)))))
         );
 
         // 【1.42】/lifthelp：**直梯（Lift）**开关门提示音（liftmusic.ogg）开关。

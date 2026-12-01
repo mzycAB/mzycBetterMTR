@@ -159,6 +159,8 @@ public final class EscalatorSpeedManager {
         public String liftToneAudioClose = EscalatorSpeedData.LIFT_TONE_DEFAULT;
         /** 【1.39.11182】电梯 BGM（{@code /liftbgm}）的客户端镜像；默认「不播」= 没有默认音频。 */
         public String liftBgmAudio = EscalatorSpeedData.LIFT_BGM_OFF;
+        /** 【1.40 修复·同步 1.20.4】电梯 BGM 的逐条直梯（竖井列）镜像：竖井列 key → 音频 id。 */
+        public final Map<Long, String> liftBgmByShaft = new HashMap<>();
         /**
          * 【1.28】分类 → 该分类子文件夹里的 OGG 文件名（服务端扫描同步过来的镜像，待导入来源）。
          * 取代旧版平铺的 {@code folderAudio}。
@@ -171,6 +173,12 @@ public final class EscalatorSpeedManager {
          * 播放端按「最近直梯的楼层列」查它。
          */
         public final Map<Long, EscalatorSpeedData.LiftToneAudio> liftToneAudio = new HashMap<>();
+        /**
+         * 【1.40 修复·同步 1.20.4】「这条直梯这一项被玩家在界面里显式打开」的位掩码镜像：
+         * 竖井列 key → bit 集（bit0 up / bit1 down / bit2 open / bit3 close）。
+         * 与素材表同一口径：有位置 1 ⇒ 这一项放行，没有才回落维度子开关。
+         */
+        public final Map<Long, Integer> liftToneEnabledByShaft = new HashMap<>();
 
         // ------------------------------------------------------------------
         // 【09-30】闸机（MTR Ticket Barrier）提示音的镜像
@@ -4092,6 +4100,14 @@ public final class EscalatorSpeedManager {
             default -> {
             }
         }
+        // 【1.40 修复·同步 1.20.4】「关」是真·总闸门：把这一项在**所有竖井列**上的
+        //   「界面里打开过」位一起清掉。理由：这些位是**界面**留下的局部覆盖（用户点名界面
+        //   不许改全局），而指令的 off（含预设里那句 `lifthelp <项> -f off`）语义仍然是
+        //   「这一项整个维度静音」；不清的话，以前在界面里开过的那几条梯会在总闸门关掉后
+        //   继续响 —— 那就是指令失效了。「开」不清：总闸门开着时这些位本来就是冗余的。
+        if (!enabled) {
+            data.clearLiftToneShaftEnabled(which);
+        }
     }
 
     /** 【1.46】这个维度**生效**的某项子开关（客户端读镜像，服务端读 SavedData）。 */
@@ -4107,6 +4123,64 @@ public final class EscalatorSpeedManager {
             };
         }
         return serverLiftToneEnabled(getServerData((ServerLevel) level), which);
+    }
+
+    /**
+     * 【1.40 修复·同步 1.20.4】**这条直梯（竖井列）**这一项是不是被玩家在界面里显式打开过
+     * （{@link EscalatorSpeedData#liftToneEnabledByShaft} 里对应的那一位；没位 = false）。
+     *
+     * <p>它只表达「界面里点过」这一层，**不含**维度子开关。
+     */
+    public static boolean isLiftToneShaftEnabled(Level level, long shaftKey, String which) {
+        if (level.isClientSide()) {
+            ClientDimensionData data = CLIENT_DATA.get(level.dimension());
+            return data != null && maskHas(data.liftToneEnabledByShaft.get(shaftKey), which);
+        }
+        return getServerData((ServerLevel) level).isLiftToneShaftEnabled(shaftKey, which);
+    }
+
+    /**
+     * ★【1.40 修复·同步 1.20.4】**这个闸门**的最终判定（播放端与界面都用它，别再自己写一遍 `&&`）：
+     * 「这条竖井列这一位被界面打开过」**或**「维度子开关开着」。
+     *
+     * <p>≫ 语义分层（与素材表那一套完全对称）：
+     * <ul>
+     *   <li>界面里给这条梯选了会出声的素材 ⇒ 这一位置 1 ⇒ 这条梯放行（**不动**别人的开关）；</li>
+     *   <li>界面里选「默认」/「不播」 ⇒ 这一位清 0 ⇒ 回落维度子开关（跟全局）；</li>
+     *   <li>指令 {@code /lifthelp <项> off} ⇒ 维度子开关 = false，并且把所有竖井列的位一起清掉
+     *       ⇒ 真·整个维度静音（见 {@link #setDefaultLiftToneEnabled}）。</li>
+     * </ul>
+     */
+    public static boolean isLiftToneEnabled(Level level, long shaftKey, String which) {
+        return isLiftToneShaftEnabled(level, shaftKey, which) || isLiftToneEnabled(level, which);
+    }
+
+    /** 【1.40 修复】位掩码里有没有这一项（未知项 → false）。 */
+    private static boolean maskHas(Integer mask, String which) {
+        int bit = EscalatorSpeedData.liftToneBit(which);
+        return bit != 0 && mask != null && (mask & bit) != 0;
+    }
+
+    /**
+     * 【1.40 修复·同步 1.20.4】服务端：写/清**这条竖井列**这一项的「界面里打开过」位。
+     *
+     * <p>只有石斧界面会走这里（选素材 = 置位；选「默认」/「不播」= 清位）；
+     * 维度子开关那一层**不再被界面碰** —— 这就是这次修复的核心。
+     */
+    public static void setLiftToneShaftEnabled(ServerLevel level, long shaftKey, String which, boolean enabled) {
+        if (EscalatorSpeedData.liftToneBit(which) == 0 || shaftKey == 0L) {
+            return;
+        }
+        EscalatorSpeedData data = getServerData(level);
+        data.setLiftToneShaftEnabled(shaftKey, which, enabled);
+        data.setDirty();
+    }
+
+    /** 【1.40 修复】服务端：把某一项在所有竖井列上的位清掉（跟维度子开关走 `false` 时由它兜住）。 */
+    public static void clearLiftToneShaftEnabled(ServerLevel level, String which) {
+        EscalatorSpeedData data = getServerData(level);
+        data.clearLiftToneShaftEnabled(which);
+        data.setDirty();
     }
 
     /** {@code /lifthelp up|down|door <on|off>}：只改**本维度**的对应子开关。 */
@@ -4882,12 +4956,16 @@ public final class EscalatorSpeedManager {
     }
 
     // ==================================================================
-    // 【1.39.11182】电梯 BGM（/liftbgm）：按维度一份素材，电梯移动时循环播放
+    // 【1.39.11182】电梯 BGM（/liftbgm）：电梯移动时循环播放
     //
     //   ★ 与四项直梯提示音**刻意分开存**：BGM 没有「默认 / 内置」这一层（用户点名
     //     「没有默认音频，要用户自己导入」），只有「不播」与玩家导入的文件名两种取值。
-    //     所以不复用 LIFT_TONE_DEFAULT 那套两层回落，也不占 liftToneAudio 那张按竖井列的表。
+    //     所以不复用 LIFT_TONE_DEFAULT 那套两层回落。
     //   ★ 分类 = MBM_Audio/lift/liftbgm（CAT_LIFT_BGM），导入 / 删除走既有音频库通道。
+    //   ★★【1.40 修复·同步 1.20.4】**存储粒度改了**：原来「按维度一份」，现在
+    //     `维度默认（defaultLiftBgmAudio）` + `逐竖井列（liftBgmByShaft）`。石斧 UI 里逐条点的
+    //     「选用 / 不播 / 导入」只写**右键那一条直梯**，只有右上角「同步所有」（或
+    //     `/liftbgm <名字>`）才把值写成维度默认并清表 ⇒ 全部电梯一起变。
     // ==================================================================
 
     /** 这个维度**生效**的电梯 BGM（客户端读镜像，服务端读 SavedData）。 */
@@ -4898,6 +4976,25 @@ public final class EscalatorSpeedManager {
         }
         return EscalatorSpeedData.normalizeLiftBgmAudio(
                 getServerData((ServerLevel) level).defaultLiftBgmAudio);
+    }
+
+    /**
+     * 【1.40 修复·同步 1.20.4】某条直梯（竖井列）**生效**的 BGM：单独设置优先，否则回落维度默认。
+     *
+     * <p>播放端（{@code LiftBgmPlayer}）与石斧界面（打 ✓）都走这一条 —— 两者必须是同一个口径，
+     * 否则「界面显示 A、实际播 B」。
+     *
+     * @param shaftKey 竖井列 key（{@link #liftToneKey(int, int)} / {@link #liftToneKeyNear(double, double)}）
+     */
+    public static String getLiftBgmAudio(Level level, long shaftKey) {
+        String own;
+        if (level.isClientSide()) {
+            ClientDimensionData data = CLIENT_DATA.get(level.dimension());
+            own = data == null ? null : data.liftBgmByShaft.get(shaftKey);
+        } else {
+            own = getServerData((ServerLevel) level).liftBgmByShaft.get(shaftKey);
+        }
+        return own != null ? EscalatorSpeedData.normalizeLiftBgmAudio(own) : getLiftBgmAudio(level);
     }
 
     /** 【1.39.11182】这个维度**生效**的电梯 BGM 音量（独立音量 -1 → 跟随共用默认）。客户端读镜像，服务端读 SavedData。 */
@@ -4932,39 +5029,134 @@ public final class EscalatorSpeedManager {
         return getServerAudioLibraryKeys(level, CAT_LIFT_BGM).contains(id);
     }
 
-    /** 服务端：设置本维度电梯 BGM；名字非法返回 false（一个字都不写）。 */
-    public static boolean setLiftBgmAudio(ServerLevel level, String audioId) {
+    /**
+     * 【1.40 修复·同步 1.20.4】服务端：设置**这一条直梯（竖井列）**的 BGM（石斧右键 UI 只走这一条）。
+     *
+     * <p>与维度默认相同的值**不进表**（归一成「删除这条记录」），这样它继续跟随维度默认，
+     * 「同步所有」之后不会被一条同值记录钉住。
+     *
+     * @return 名字非法 / 键非法 → false
+     */
+    public static boolean setLiftBgmAudio(ServerLevel level, long shaftKey, String audioId) {
         String id = EscalatorSpeedData.normalizeLiftBgmAudio(audioId);
         if (!isValidLiftBgmAudio(level, id)) {
             return false;
         }
         EscalatorSpeedData data = getServerData(level);
-        data.defaultLiftBgmAudio = id;
+        if (id.equals(EscalatorSpeedData.normalizeLiftBgmAudio(data.defaultLiftBgmAudio))) {
+            data.liftBgmByShaft.remove(shaftKey);
+        } else {
+            data.liftBgmByShaft.put(shaftKey, id);
+        }
         data.setDirty();
         return true;
     }
 
+    /**
+     * 【1.40 修复·同步 1.20.4】服务端：把这个值写成**这一维度所有电梯**的 BGM
+     * （= 界面右上角「同步所有」/ {@code /liftbgm <名字>}）。
+     *
+     * <p>做法 = 写维度默认 + 清空逐列表：所有竖井列重新跟随默认 ⇒ 连单独设置过的一起改。
+     * 用户点名同步按钮「才是应用所有电梯」，所以这里必须清表，不能只写默认层。
+     */
+    public static int setLiftBgmAudioForAllShafts(ServerLevel level, String audioId) {
+        EscalatorSpeedData data = getServerData(level);
+        int cleared = data.liftBgmByShaft.size();
+        data.liftBgmByShaft.clear();
+        data.defaultLiftBgmAudio = EscalatorSpeedData.normalizeLiftBgmAudio(audioId);
+        data.setDirty();
+        return cleared;
+    }
+
     /** 服务端：{@code /liftbgm -f <名字>} —— 所有维度一起设（合法性由调用方在本维度验过）。 */
     public static int setLiftBgmAudioAll(MinecraftServer server, String audioId) {
-        String id = EscalatorSpeedData.normalizeLiftBgmAudio(audioId);
         int count = 0;
         for (ServerLevel level : server.getAllLevels()) {
-            EscalatorSpeedData data = getServerData(level);
-            data.defaultLiftBgmAudio = id;
-            data.setDirty();
+            setLiftBgmAudioForAllShafts(level, audioId);
             count++;
         }
         return count;
     }
 
-    /** 【1.39.11182】构建「电梯 BGM」同步包：dimId → audioId。 */
-    /** 【1.39.11182】构建「电梯 BGM」同步包：dimId → audioId + volume（-1 = 跟随共用默认）。 */
+    /**
+     * 【1.40 修复·同步 1.20.4】服务端：{@code /liftbgm <X> to <Y>} —— 把**BGM 正好是 X** 的电梯改成 Y。
+     *
+     * <p>两层都要看：维度默认是 X ⇒ 改成 Y（这样没单独设置过的都换掉）；
+     * 逐列记录是 X ⇒ 那条改成 Y（若 Y 与新的维度默认相同则直接把记录删掉，回落默认）。
+     *
+     * @return 真的改了多少条电梯（0 = 没有任何电梯的 BGM 是 X）
+     */
+    public static int replaceLiftBgmAudio(ServerLevel level, String from, String to) {
+        String f = EscalatorSpeedData.normalizeLiftBgmAudio(from);
+        String t = EscalatorSpeedData.normalizeLiftBgmAudio(to);
+        EscalatorSpeedData data = getServerData(level);
+        int changed = 0;
+        if (EscalatorSpeedData.normalizeLiftBgmAudio(data.defaultLiftBgmAudio).equals(f)) {
+            data.defaultLiftBgmAudio = t;
+            changed++; // 「没单独设置过的那些」统统算一条改动（它们是一整批）
+        }
+        for (Map.Entry<Long, String> entry : new java.util.ArrayList<>(data.liftBgmByShaft.entrySet())) {
+            if (!EscalatorSpeedData.normalizeLiftBgmAudio(entry.getValue()).equals(f)) {
+                continue;
+            }
+            if (t.equals(EscalatorSpeedData.normalizeLiftBgmAudio(data.defaultLiftBgmAudio))) {
+                data.liftBgmByShaft.remove(entry.getKey());
+            } else {
+                data.liftBgmByShaft.put(entry.getKey(), t);
+            }
+            changed++;
+        }
+        data.setDirty();
+        return changed;
+    }
+
+    /**
+     * 【1.40 修复·同步 1.20.4】服务端：{@code /liftbgm off [<X>]} —— **取消使用**（不是删文件）。
+     *
+     * <ul>
+     *   <li>{@code from == null}：所有电梯都取消 ⇒ 维度默认 = 不播 + 清空逐列表；</li>
+     *   <li>{@code from != null}：只取消「BGM 正好是 X」的那些电梯 ⇒ 逐列记录是 X 的删掉，
+     *       维度默认是 X 的改回不播。</li>
+     * </ul>
+     *
+     * @return 改动条数（0 = 没有电梯用这个 BGM）
+     */
+    public static int clearLiftBgmAudio(ServerLevel level, String from) {
+        EscalatorSpeedData data = getServerData(level);
+        if (from == null) {
+            int cleared = data.liftBgmByShaft.size();
+            data.liftBgmByShaft.clear();
+            data.defaultLiftBgmAudio = EscalatorSpeedData.LIFT_BGM_OFF;
+            data.setDirty();
+            return cleared + 1;
+        }
+        String f = EscalatorSpeedData.normalizeLiftBgmAudio(from);
+        int changed = 0;
+        if (EscalatorSpeedData.normalizeLiftBgmAudio(data.defaultLiftBgmAudio).equals(f)) {
+            data.defaultLiftBgmAudio = EscalatorSpeedData.LIFT_BGM_OFF;
+            changed++;
+        }
+        int before = data.liftBgmByShaft.size();
+        data.liftBgmByShaft.entrySet().removeIf(
+                entry -> EscalatorSpeedData.normalizeLiftBgmAudio(entry.getValue()).equals(f));
+        changed += before - data.liftBgmByShaft.size();
+        data.setDirty();
+        return changed;
+    }
+
+    /** 【1.39.11182 / 1.40】构建「电梯 BGM」同步包：
+     *  dimId → 维度默认 audioId + volume（-1 = 跟随共用默认）→ 逐列 (key, audioId) × N。 */
     private static FriendlyByteBuf buildLiftBgmPacket(ServerLevel level) {
         FriendlyByteBuf buf = SLNet.buf();
         buf.writeUtf(level.dimension().location().toString(), 256);
         EscalatorSpeedData data = getServerData(level);
         buf.writeUtf(EscalatorSpeedData.normalizeLiftBgmAudio(data.defaultLiftBgmAudio), 128);
         buf.writeVarInt(data.defaultLiftBgmVolume);
+        buf.writeVarInt(data.liftBgmByShaft.size());
+        for (Map.Entry<Long, String> entry : data.liftBgmByShaft.entrySet()) {
+            buf.writeLong(entry.getKey());
+            buf.writeUtf(EscalatorSpeedData.normalizeLiftBgmAudio(entry.getValue()), 128);
+        }
         return buf;
     }
 
@@ -4982,17 +5174,48 @@ public final class EscalatorSpeedManager {
         }
     }
 
-    /** 客户端：应用服务端同步过来的电梯 BGM（代次 +1 让播放器下一 tick 就换新素材）。 */
-    public static void applyClientLiftBgm(ResourceKey<Level> dimension, String audioId, int volume) {
+    /**
+     * 【1.40 修复·同步 1.20.4】客户端：应用服务端同步过来的电梯 BGM
+     * （维度默认 + 音量 + **逐条直梯**设置整表；代次 +1 让播放器下一 tick 就换新素材）。
+     */
+    public static void applyClientLiftBgm(ResourceKey<Level> dimension, String audioId, int volume,
+                                          Map<Long, String> byShaft) {
         ClientDimensionData data = CLIENT_DATA.computeIfAbsent(dimension, k -> new ClientDimensionData());
         data.liftBgmAudio = EscalatorSpeedData.normalizeLiftBgmAudio(audioId);
         data.liftBgmVolume = EscalatorSpeedData.clampLiftToneVolume(volume);
+        data.liftBgmByShaft.clear();
+        if (byShaft != null) {
+            for (Map.Entry<Long, String> entry : byShaft.entrySet()) {
+                data.liftBgmByShaft.put(entry.getKey(), EscalatorSpeedData.normalizeLiftBgmAudio(entry.getValue()));
+            }
+        }
         clientLiftBgmGeneration++;
     }
 
-    /** 客户端：UI 里点完「选用」的乐观镜像（服务端随后会用权威值覆盖）。 */
-    public static void applyClientLiftBgmLocal(ResourceKey<Level> dimension, String audioId) {
-        applyClientLiftBgm(dimension, audioId, clientLiftBgmVolume(dimension));
+    /**
+     * 【1.40 修复·同步 1.20.4】客户端：石斧 UI 在**这一条直梯**上点完「选用」的乐观镜像
+     * （服务端随后会用权威值覆盖）。与维度默认相同的值直接删记录，跟服务端归一逻辑一致。
+     */
+    public static void applyClientLiftBgmLocal(ResourceKey<Level> dimension, long shaftKey, String audioId) {
+        ClientDimensionData data = CLIENT_DATA.computeIfAbsent(dimension, k -> new ClientDimensionData());
+        String id = EscalatorSpeedData.normalizeLiftBgmAudio(audioId);
+        if (id.equals(EscalatorSpeedData.normalizeLiftBgmAudio(data.liftBgmAudio))) {
+            data.liftBgmByShaft.remove(shaftKey);
+        } else {
+            data.liftBgmByShaft.put(shaftKey, id);
+        }
+        clientLiftBgmGeneration++;
+    }
+
+    /**
+     * 【1.40 修复·同步 1.20.4】客户端：界面右上角「同步所有」的乐观镜像
+     * = 写维度默认 + 清空逐列表（所有直梯一起改，与服务端 {@link #setLiftBgmAudioForAllShafts} 同口径）。
+     */
+    public static void applyClientLiftBgmAllLocal(ResourceKey<Level> dimension, String audioId) {
+        ClientDimensionData data = CLIENT_DATA.computeIfAbsent(dimension, k -> new ClientDimensionData());
+        data.liftBgmByShaft.clear();
+        data.liftBgmAudio = EscalatorSpeedData.normalizeLiftBgmAudio(audioId);
+        clientLiftBgmGeneration++;
     }
 
     /** 客户端：BGM 音量本地乐观镜像（音量框输入时用）。 */
@@ -5134,6 +5357,12 @@ public final class EscalatorSpeedManager {
             buf.writeUtf(tone.open(), 128);
             buf.writeUtf(tone.close(), 128);
         }
+        // 【1.40 修复·同步 1.20.4】第二段：竖井列 → 位掩码（bit0 up / bit1 down / bit2 open / bit3 close）
+        buf.writeVarInt(data.liftToneEnabledByShaft.size());
+        for (Map.Entry<Long, Integer> e : data.liftToneEnabledByShaft.entrySet()) {
+            buf.writeLong(e.getKey());
+            buf.writeVarInt(e.getValue() == null ? 0 : e.getValue());
+        }
         return buf;
     }
 
@@ -5153,10 +5382,16 @@ public final class EscalatorSpeedManager {
 
     /** 【1.45】客户端接收器：把同步包的直梯楼层轨道提示音写进镜像（包已在接收器里解析好）。 */
     public static void applyClientLiftTone(ResourceKey<Level> dimension,
-                                           Map<Long, EscalatorSpeedData.LiftToneAudio> tones) {
+                                           Map<Long, EscalatorSpeedData.LiftToneAudio> tones,
+                                           Map<Long, Integer> shaftSwitches) {
         ClientDimensionData data = CLIENT_DATA.computeIfAbsent(dimension, k -> new ClientDimensionData());
         data.liftToneAudio.clear();
         data.liftToneAudio.putAll(tones);
+        // 【1.40 修复·同步 1.20.4】第二段：逐竖井列「界面里打开过」位掩码（整表覆盖，语义同素材表）
+        data.liftToneEnabledByShaft.clear();
+        if (shaftSwitches != null) {
+            data.liftToneEnabledByShaft.putAll(shaftSwitches);
+        }
         clientLiftToneGeneration++;
     }
 
@@ -5178,16 +5413,26 @@ public final class EscalatorSpeedManager {
         clientLiftToneGeneration++;
     }
 
-    /** 【1.46】客户端：石斧 UI 点完开关后**本地立即**翻镜像（服务端权威值随后整表覆盖回来）。 */
-    public static void applyClientLiftToneSwitchLocal(ResourceKey<Level> dimension, String which, boolean enabled) {
+    /**
+     * 【1.40 修复·同步 1.20.4】客户端：石斧 UI 写**这条竖井列**的这一项「界面里打开过」位后，
+     * 本地立即改镜像（服务端权威值随后整表覆盖回来，所以只是临时加速回显）。
+     *
+     * <p>★ 这就是旧 {@code applyClientLiftToneSwitchLocal} 的替代品 —— 旧那个翻的是
+     * **维度**子开关，UI 一点就改全维度（用户点名的 bug）。
+     */
+    public static void applyClientLiftToneShaftSwitchLocal(ResourceKey<Level> dimension, long shaftKey,
+                                                           String which, boolean enabled) {
         ClientDimensionData data = CLIENT_DATA.computeIfAbsent(dimension, k -> new ClientDimensionData());
-        switch (which) {
-            case "up" -> data.liftToneUpEnabled = enabled;
-            case "down" -> data.liftToneDownEnabled = enabled;
-            case "open" -> data.liftToneOpenEnabled = enabled;
-            case "close" -> data.liftToneCloseEnabled = enabled;
-            default -> {
-            }
+        int bit = EscalatorSpeedData.liftToneBit(which);
+        if (bit == 0 || shaftKey == 0L) {
+            return;
+        }
+        int mask = data.liftToneEnabledByShaft.getOrDefault(shaftKey, 0);
+        int next = enabled ? (mask | bit) : (mask & ~bit);
+        if (next == 0) {
+            data.liftToneEnabledByShaft.remove(shaftKey);
+        } else {
+            data.liftToneEnabledByShaft.put(shaftKey, next);
         }
         clientLiftChimeGeneration++;
     }

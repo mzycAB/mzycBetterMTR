@@ -68,13 +68,16 @@ public final class LiftBgmPlayer {
             stop();
             return;
         }
-        String audioId = EscalatorSpeedManager.getLiftBgmAudio(mc.level);
-        if (EscalatorSpeedData.LIFT_BGM_OFF.equals(audioId)) {
+        MtrLiftAccess.LiftView moving = nearestMovingLift(mc);
+        if (moving == null) {
             stop();
             return;
         }
-        MtrLiftAccess.LiftView moving = nearestMovingLift(mc);
-        if (moving == null) {
+        // 【1.40 修复·同步 1.20.4】BGM 是**按直梯（竖井列）**存的 ⇒ 先锁定这条梯，再取它生效的那一段
+        //   （单独设置优先，否则回落维度默认）。旧版在这里按维度取一份，UI 里改一条就整世界一起变。
+        String audioId = EscalatorSpeedManager.getLiftBgmAudio(mc.level,
+                EscalatorSpeedManager.liftToneKeyNear(moving.x(), moving.z()));
+        if (EscalatorSpeedData.LIFT_BGM_OFF.equals(audioId)) {
             stop();
             return;
         }
@@ -106,14 +109,19 @@ public final class LiftBgmPlayer {
     private static MtrLiftAccess.LiftView nearestMovingLift(Minecraft mc) {
         Vec3 player = mc.player.position();
         MtrLiftAccess.LiftView best = null;
-        double bestDist = Double.MAX_VALUE;
+        // 【1.40 性能·同步 1.20.4】平方距离代替 distanceTo：每条直梯少一次 new Vec3 与一次 sqrt
+        //   （这个循环每 tick 都跑；平方距离与真实距离同序，选择结果不变）。
+        double bestSqr = Double.MAX_VALUE;
         for (MtrLiftAccess.LiftView lift : MtrLiftAccess.snapshot(mc.level)) {
             if (lift.move() == MtrLiftAccess.Move.NONE) {
                 continue;
             }
-            double dist = player.distanceTo(new Vec3(lift.x(), lift.y(), lift.z()));
-            if (dist < bestDist) {
-                bestDist = dist;
+            double dx = lift.x() - player.x;
+            double dy = lift.y() - player.y;
+            double dz = lift.z() - player.z;
+            double distSqr = dx * dx + dy * dy + dz * dz;
+            if (distSqr < bestSqr) {
+                bestSqr = distSqr;
                 best = lift;
             }
         }

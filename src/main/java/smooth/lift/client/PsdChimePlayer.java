@@ -1088,7 +1088,12 @@ public final class PsdChimePlayer {
             float prev = lastDoor.containsKey(door.key())
                     ? lastDoor.get(door.key()) : door.fraction();
             noteCycle(door, prev, door.fraction(), gameTime);
-            double dist = player.distanceTo(new Vec3(door.x(), door.y(), door.z()));
+            // ★【1.40 性能·同步 1.20.4】直接算距离，不再每扇门 new 一个 Vec3（这是每 tick 对**所有**门跑的一趟）。
+            //   数值与 {@code player.distanceTo(new Vec3(...))} 完全一致（同一个 sqrt 公式）。
+            double dx = door.x() - player.x;
+            double dy = door.y() - player.y;
+            double dz = door.z() - player.z;
+            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
             detect(mc, door, prev, dist);
             lastDoor.put(door.key(), door.fraction());
         }

@@ -838,6 +838,13 @@ public class SmoothLiftClient implements ClientModInitializer {
                 String close = buf.readUtf(128);
                 tones.put(key, new EscalatorSpeedData.LiftToneAudio(up, down, open, close));
             }
+            // 【1.40 修复·同步 1.20.4】第二段：逐竖井列「界面里打开过」位掩码（写序同 buildLiftTonePacket）
+            final Map<Long, Integer> shaftSwitches = new HashMap<>();
+            int maskCount = buf.readVarInt();
+            for (int i = 0; i < maskCount; i++) {
+                long key = buf.readLong();
+                shaftSwitches.put(key, buf.readVarInt());
+            }
             final ResourceKey<Level> dimKey;
             try {
                 dimKey = EscalatorSpeedManager.parseDimensionKey(dimId);
@@ -845,7 +852,7 @@ public class SmoothLiftClient implements ClientModInitializer {
                 return;
             }
             client.execute(() -> {
-                EscalatorSpeedManager.applyClientLiftTone(dimKey, tones);
+                EscalatorSpeedManager.applyClientLiftTone(dimKey, tones, shaftSwitches);
                 int count = tones.size();
                 LOGGER.info("[SmoothLift/LiftChime] 直梯楼层轨道提示音已同步（{}）：{} 条",
                         dimKey.location(), count);
@@ -853,11 +860,19 @@ public class SmoothLiftClient implements ClientModInitializer {
             });
         });
 
-        // 【1.39.11182】接收服务端同步的**电梯 BGM**（dimId → audioId）；写序同 buildLiftBgmPacket。
+        // 【1.39.11182 / 1.40 修复】接收服务端同步的**电梯 BGM**
+        //   （dimId → audioId → volume → N → 逐列 (key, audioId) × N）；写序同 buildLiftBgmPacket。
         SLNet.registerClient(SmoothLift.LIFT_BGM_SYNC_CHANNEL, (client, handler, buf, responseSender) -> {
             String dimId = buf.readUtf(256);
             String audioId = buf.readUtf(128);
             int bgmVolume = buf.readVarInt();
+            // 【1.40 修复·同步 1.20.4】逐条直梯（竖井列）设置整表
+            int shaftCount = buf.readVarInt();
+            final Map<Long, String> byShaft = new HashMap<>();
+            for (int i = 0; i < shaftCount; i++) {
+                long key = buf.readLong();
+                byShaft.put(key, buf.readUtf(128));
+            }
             final ResourceKey<Level> dimKey;
             try {
                 dimKey = EscalatorSpeedManager.parseDimensionKey(dimId);
@@ -865,7 +880,7 @@ public class SmoothLiftClient implements ClientModInitializer {
                 return;
             }
             client.execute(() -> {
-                EscalatorSpeedManager.applyClientLiftBgm(dimKey, audioId, bgmVolume);
+                EscalatorSpeedManager.applyClientLiftBgm(dimKey, audioId, bgmVolume, byShaft);
                 LiftBgmSetupScreen.notifyBgmDataChanged();
             });
         });
