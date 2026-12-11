@@ -31,6 +31,10 @@
       "environment": "client"
     },
     {
+      "config": "smoothlift.slab.mixins.json",
+      "environment": "client"
+    },
+    {
       "config": "smoothlift.sodium.mixins.json",
       "environment": "client"
     }

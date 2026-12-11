@@ -182,6 +182,12 @@ public final class TrainTiltView {
     /** 诊断用：相机横滚真正生效过（非零角）只报一次。 */
     private static volatile boolean cameraRollLogged;
 
+    /** 【1.41.1211 刚性跟随】诊断用：相机位置真的被车体带着偏移过，只报一次。 */
+    private static volatile boolean cameraCarryLogged;
+
+    /** 【1.41.1211 刚性跟随】最近一帧相机位置被搬动的距离（米）—— 只用于心跳/诊断。 */
+    private static volatile double lastCarryMeters;
+
     /** 骑乘心跳间隔（tick）。20 tick = 1 秒 —— 一眼看出「在骑但没转」，又不会刷屏。 */
     private static final int HEARTBEAT_TICKS = 20;
 
@@ -250,6 +256,8 @@ public final class TrainTiltView {
                 + "、骑乘帧=" + rideSeq
                 + "；采样到的列车pitch=" + (Double.isNaN(ridePitch) ? "未采到" : fmt(Math.toDegrees(ridePitch)) + "°")
                 + "、当前窗口横滚=" + fmt(lastRollDegrees) + "°"
+                + "、相机位移=" + fmt(lastCarryMeters) + " m"
+                + "；相机位置跟随=" + (cameraCarryLogged ? "已生效" : (rideActive ? "待生效（列车还没俯仰）" : "未在车上"))
                 + "；相机横滚=" + (cameraRollLogged ? "已生效" : (rideActive ? "待生效（列车还没俯仰）" : "未在车上"))
                 + "；玩家模型倾斜=" + (modelTiltLogged ? "已生效" : (rideActive ? "待生效（列车还没俯仰）" : "未在车上"));
     }
@@ -422,8 +430,25 @@ public final class TrainTiltView {
                 + "整个 3D 世界已转进列车坐标系：列车/地板水平、地面与地平线变斜）", fmt(rollDegrees));
     }
 
-    // ---------------------------------------------------------------- 消费端（主线程 tick）
+    /**
+     * 【1.41.1211 刚性跟随】相机位置真的被车体带着偏了 —— 由
+     * {@code RideTiltCameraCarryMixin} 每帧回调。
+     *
+     * <p>为什么要有这一条：只转画面时「车厢会从脚下滑过去」（眼点与刚性眼点差
+     * {@code h·sin p}，8.5° 的坡约 0.24 m）。现在把相机搬到 {@code 脚底 + 眼高·车体法线}，
+     * 这一路就是「人真的跟着倾斜移动」的证据。</p>
+     */
+    public static void noteCameraCarry(double dx, double dy, double dz) {
+        lastCarryMeters = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (cameraCarryLogged) {
+            return;
+        }
+        cameraCarryLogged = true;
+        LOGGER.info("[SmoothLift/TiltView] 相机随列车位移注入点已命中（首帧 偏移 {} m，"
+                + "相机已搬到车体法线上的刚性眼点：脚底不再从地板下滑走）", fmt(lastCarryMeters));
+    }
 
+    // ---------------------------------------------------------------- 消费端（主线程 tick）
     /**
      * 每客户端 tick 调一次（{@code ClientTickEvents.END_CLIENT_TICK}）。
      *
@@ -466,10 +491,11 @@ public final class TrainTiltView {
         if (rideGapTicks == 0) {
             if (++heartbeatTicks >= HEARTBEAT_TICKS) {
                 heartbeatTicks = 0;
-                LOGGER.info("[SmoothLift/TiltView] 骑乘中｜开关={}｜列车pitch={}｜窗口横滚={}°｜骑乘帧={}",
+                LOGGER.info("[SmoothLift/TiltView] 骑乘中｜开关={}｜列车pitch={}｜窗口横滚={}°｜相机位移={} m｜骑乘帧={}",
                         enabled ? "开" : "关",
                         Double.isNaN(ridePitch) ? "未采到" : fmt(Math.toDegrees(ridePitch)) + "°",
                         fmt(lastRollDegrees),
+                        fmt(lastCarryMeters),
                         rideSeq);
             }
         } else {
@@ -500,6 +526,8 @@ public final class TrainTiltView {
         threadMismatchLogged = false;
         modelTiltLogged = false;
         cameraRollLogged = false;
+        cameraCarryLogged = false;
+        lastCarryMeters = 0.0D;
         heartbeatTicks = 0;
     }
 }

@@ -216,6 +216,12 @@ public class SmoothLiftClient implements ClientModInitializer {
         // 【1.31.1204】玩家视角随列车倾斜：每 tick 认「下车」/ 打诊断心跳
         ClientTickEvents.END_CLIENT_TICK.register(TrainTiltView::onClientTick);
 
+        // 【1.41.1211】半砖轨道节点：每 tick 自愈（满 1 秒让所有轨道的半砖偏移重算一次）。
+        //   ★ 先判 MTR 在不在 —— 没装 MTR 时连 SlabRailOffsets 都不去碰（那边引用了 MTR 的类）。
+        if (smooth.lift.slab.SlabNodes.mtrPresent()) {
+            ClientTickEvents.END_CLIENT_TICK.register(smooth.lift.client.slab.SlabRailOffsets::onClientTick);
+        }
+
         // 拿着石斧右键扶梯 -> 打开速度输入界面
         UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
             if (!world.isClientSide() || hand != InteractionHand.MAIN_HAND) {

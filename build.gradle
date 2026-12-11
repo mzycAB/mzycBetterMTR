@@ -32,6 +32,26 @@ dependencies {
 	mappings loom.officialMojangMappings()
 	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+
+	// 【1.41.1211】半砖轨道节点要编译期继承 MTR 的 BlockNode、并引用 RailMath / RenderRails。
+	// 写成 compileOnly 而不是 modCompileOnly：本工程用的是 Loom 1.8.13，而 MTR 4.1.0-beta.2 是
+	// Loom 1.16.3 打包的 —— modCompileOnly 会让 Loom 去 remap 它，然后因为
+	// 「Mod was built with a newer version of Loom」直接拒绝配置工程。
+	// 所以 libs 里放的是**已经 remap 成 Mojang 官方名（named）**的那份 jar，
+	// 只当普通 classpath 用，不需要（也不能）再 remap 一次。
+	// ★ jar 不入库（见 .gitignore）；换路径时用 -Pmtr_jar=<路径> 覆盖。
+	def mtrJar = file(project.findProperty('mtr_jar') ?: 'libs/mtr-4.1.0-mojmap.jar')
+	if (!mtrJar.exists()) {
+		throw new GradleException(
+			"缺少 MTR 参考 jar：${mtrJar}\n" +
+			"半砖轨道节点需要编译期引用 MTR 的 BlockNode。请把 remap 成 named 的 mtr-4.1.0-mojmap.jar " +
+			"放到工程 libs/ 下，或用 -Pmtr_jar=<绝对路径> 指定。")
+	}
+	compileOnly files(mtrJar)
+
+	// MTR 的包级注解是 javax.annotation.ParametersAreNonnullByDefault（jsr305）。
+	// 不带上它，javac 一碰 MTR 的类就会报「找不到 javax.annotation.ParametersAreNonnullByDefault」。
+	compileOnly "com.google.code.findbugs:jsr305:3.0.2"
 }
 
 processResources {

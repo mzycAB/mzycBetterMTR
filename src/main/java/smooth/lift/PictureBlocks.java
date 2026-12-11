@@ -24,6 +24,7 @@ import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
+import smooth.lift.slab.SlabNodes;
 
 /**
  * 【1.18.1204】地图图片方块：从 {@code shsubwaypicture}（map 图片模组）复刻。
@@ -68,6 +69,13 @@ public final class PictureBlocks {
                 entries.accept(FLAT_TR_SMALL);
                 entries.accept(FLAT_BL_SMALL);
                 entries.accept(FLAT_BR_SMALL);
+                // 【1.41.1211】半砖轨道节点收在「MBM」这一组的最后一项。
+                //   ★ 不缓存引用：这个 lambda 只在玩家打开物品栏时才跑，那时注册早已完成；
+                //   而方块本体由 SlabNodes 负责（没装 MTR、或 ID 被旧模组 mtrslab 占着时它不注册），
+                //   所以这里按注册表查一次，查不到就自动跳过——绝不会造出一个不存在的 ItemStack。
+                if (BuiltInRegistries.ITEM.containsKey(SlabNodes.SLAB_NODE_ID)) {
+                    entries.accept(new ItemStack(BuiltInRegistries.ITEM.get(SlabNodes.SLAB_NODE_ID)));
+                }
             })
             .build();
 

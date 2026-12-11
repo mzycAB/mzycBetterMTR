@@ -158,6 +158,12 @@ public class PsdDoorMixinPlugin implements IMixinConfigPlugin {
             return tiltTargetPresent("org.mtr.client.VehicleRidingMovement",
                     "MTR4 相机随列车横滚（门禁借骑乘链路；目标类是原版 LevelRenderer#renderLevel）");
         }
+        // 【1.41.1211 刚性跟随】「相机位置跟着车体一起偏」（mtrqx 方案 2）：目标类是**原版**的
+        //   Camera#setup（永远在），门禁同样借骑乘链路判 —— 没装 MTR / 没有骑乘帧时这条功能
+        //   本就没有意义，跳过最省。两个平台都判：MTR4 或 MTR3 任一存在即放行。
+        if (mixinClassName.endsWith("RideTiltCameraCarryMixin")) {
+            return tiltEitherPresent("MTR 相机位置刚性跟随（门禁借骑乘链路；目标类是原版 Camera#setup）");
+        }
         return false;
     }
 
@@ -173,6 +179,21 @@ public class PsdDoorMixinPlugin implements IMixinConfigPlugin {
         LOGGER.info("[SmoothLift/TiltView] {}（{}）：{}",
                 what, className, present ? "目标类在，已放行" : "目标类不在，跳过");
         return present;
+    }
+
+    /**
+     * 【1.31.1204】两条「原版目标」倾斜 mixin（玩家模型 / 相机横滚）的门禁：
+     * MTR3 或 MTR4 任一在就行（采集端谁喂数据都可以）。
+     *
+     * <p>【1.41.1211】{@code RideTiltCameraCarryMixin}（相机位置刚性跟随）也走这一条：
+     * 它同样只依赖 {@code TrainTiltView} 的只读接口，不碰任何 MTR 类型。</p>
+     */
+    private static boolean tiltEitherPresent(String what) {
+        boolean m3 = classPresent("mtr.data.VehicleRidingClient");
+        boolean m4 = classPresent("org.mtr.client.VehicleRidingMovement");
+        LOGGER.info("[SmoothLift/TiltView] {}（MTR3={}，MTR4={}）：{}",
+                what, m3, m4, (m3 || m4) ? "有采集端，已放行" : "MTR3/MTR4 都不在，跳过");
+        return m3 || m4;
     }
 
     /**
@@ -220,7 +241,8 @@ public class PsdDoorMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith("Mtr4RideTiltPositionMixin")
                 || mixinClassName.endsWith("Mtr4RideTiltMovementMixin")
                 || mixinClassName.endsWith("RideTiltPlayerRenderMixin")
-                || mixinClassName.endsWith("RideTiltCameraRollMixin")) {
+                || mixinClassName.endsWith("RideTiltCameraRollMixin")
+                || mixinClassName.endsWith("RideTiltCameraCarryMixin")) {
             LOGGER.info("[SmoothLift/TiltView] mixin 已注入：{} → {}",
                     mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1), targetClassName);
         }
