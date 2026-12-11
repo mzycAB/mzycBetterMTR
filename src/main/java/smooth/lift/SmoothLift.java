@@ -39,6 +39,7 @@ import smooth.lift.network.MbmHelpOpenPacket;
 import smooth.lift.network.MbmOpenFolderPacket;
 import smooth.lift.network.Packets;
 import smooth.lift.network.PsdNearestRequestPacket;
+import smooth.lift.slab.SlabNodes;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -5990,6 +5991,8 @@ public class SmoothLift {
         // 【1.18.1204】地图图片方块(shsubwaypicture 命名空间,12 个方块 + 物品组):
         //   Forge 的注册时机是 mod event bus 上的 RegisterEvent,见 PictureBlocks.register(IEventBus)。
         PictureBlocks.register(FMLJavaModLoadingContext.get().getModEventBus());
+        // 【1.41.11201】半砖轨道节点(mtrslab 命名空间):没装 MTR4 时内部自己跳过。
+        SlabNodes.register(FMLJavaModLoadingContext.get().getModEventBus());
     }
 
     private void onCommonSetup(FMLCommonSetupEvent event) {

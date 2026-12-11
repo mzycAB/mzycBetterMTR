@@ -29,6 +29,9 @@ import smooth.lift.EscalatorSpeedData;
 import smooth.lift.EscalatorSpeedManager;
 import smooth.lift.EscalatorUtil;
 import smooth.lift.SmoothLift;
+import smooth.lift.client.slab.SlabRailOffsets;
+import smooth.lift.client.slab.SlabRailOffsetsMtr3;
+import smooth.lift.slab.SlabNodes;
 import smooth.lift.network.Packets;
 import smooth.lift.network.RequestSyncPacket;
 
@@ -304,6 +307,15 @@ public class SmoothLiftClientEvents {
         PictureTextures.onClientTick(mc);
         // 【1.31.1204】玩家视角随列车倾斜：每 tick 认「下车」/ 打诊断心跳。
         TrainTiltView.onClientTick(mc);
+        // 【1.41.11201】半砖轨道节点：每 20 tick 刷新一次轨道高度缓存（bumpEpoch）。
+        //   ★ MTR4 / MTR3 各有一个解析器（数据来源不同：MTR4 的 RailMath / MTR3 的 Rail），
+        //     同时只可能有一个在；两个都按「那一版 MTR 在不在」单独门控。
+        if (SlabNodes.mtr4Present()) {
+            SlabRailOffsets.onClientTick(mc);
+        }
+        if (SlabNodes.mtr3Present()) {
+            SlabRailOffsetsMtr3.onClientTick(mc);
+        }
         // 【1.37】「未导入补丁」提示窗：待办倒计时到点且没有别的界面时弹窗。
         RepairNoticeClient.onClientTick(mc);
     }

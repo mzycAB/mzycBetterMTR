@@ -162,6 +162,11 @@ public class PsdDoorMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith("RideTiltCameraRollMixin")) {
             return tiltEitherPresent("MTR4 相机随列车横滚（门禁借 MTR3/MTR4 骑乘链路；目标类是原版 GameRenderer#renderLevel）");
         }
+        // 【1.41.11201 刚性跟随】相机**位置**也随车体偏转（目标类是原版 Camera#setup）。
+        //   同样借骑乘链路判：一个采集端都没有时这条功能本来就没数据，跳过最省。
+        if (mixinClassName.endsWith("RideTiltCameraCarryMixin")) {
+            return tiltEitherPresent("相机位置随列车偏转（门禁借 MTR3/MTR4 骑乘链路；目标类是原版 Camera#setup）");
+        }
         return false;
     }
 
@@ -230,7 +235,8 @@ public class PsdDoorMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith("Mtr4RideTiltPositionMixin")
                 || mixinClassName.endsWith("Mtr4RideTiltMovementMixin")
                 || mixinClassName.endsWith("RideTiltPlayerRenderMixin")
-                || mixinClassName.endsWith("RideTiltCameraRollMixin")) {
+                || mixinClassName.endsWith("RideTiltCameraRollMixin")
+                || mixinClassName.endsWith("RideTiltCameraCarryMixin")) {
             LOGGER.info("[SmoothLift/TiltView] mixin 已注入：{} → {}",
                     mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1), targetClassName);
         }

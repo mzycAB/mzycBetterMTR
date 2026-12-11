@@ -26,6 +26,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.registries.RegisterEvent;
 import org.jetbrains.annotations.Nullable;
+import smooth.lift.slab.SlabNodes;
 
 /**
  * 【1.18.1204】地图图片方块：从 {@code shsubwaypicture}（map 图片模组）复刻。
@@ -87,6 +88,19 @@ public final class PictureBlocks {
                             FLAT_TL, FLAT_TR, FLAT_BL, FLAT_BR,
                             FLAT_TL_SMALL, FLAT_TR_SMALL, FLAT_BL_SMALL, FLAT_BR_SMALL}) {
                         entries.accept(block);
+                    }
+
+                    // 【1.41.11201】半砖轨道节点放在本标签**最后一项**。
+                    // ★ 按注册表查一次：没装 MTR、或 ID 被旧模组 mtrslab 占着时 SlabNodes 不注册，
+                    //   这里查不到就自动跳过——绝不会造出一个不存在的 ItemStack。
+                    if (BuiltInRegistries.ITEM.containsKey(SlabNodes.SLAB_NODE_ID)) {
+                        entries.accept(new ItemStack(BuiltInRegistries.ITEM.get(SlabNodes.SLAB_NODE_ID)));
+                    }
+                    // ★ MTR 3 用的是另一个 ID（连通态模型不同，见 SlabNodes 类注释）：
+                    //   只查 slab_node 的话，装 MTR3 时这一项会整块消失（用户报过的 bug）。
+                    //   两个 ID 同时只可能有一个被注册，所以最多出现一项。
+                    if (BuiltInRegistries.ITEM.containsKey(SlabNodes.SLAB_NODE3_ID)) {
+                        entries.accept(new ItemStack(BuiltInRegistries.ITEM.get(SlabNodes.SLAB_NODE3_ID)));
                     }
                 })
                 .build();
