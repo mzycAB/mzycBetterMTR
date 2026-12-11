@@ -82,6 +82,11 @@ public abstract class RideTiltCameraRollMixin {
      * （428/467 困惑-眩晕分支、501 相机 X、523 相机 Y）—— 第 4 处（0 基 3）才是相机的 Y 旋转。
      * ★ 它后面紧跟着取逆视图矩阵、算视锥、渲染世界、画手 ⇒ 在这里补旋转，三处一起带上。
      *
+     * <p><b>【1.41.1204 刚性跟随】</b>这条只负责「转」；「人跟着倾斜一起位移」那条在
+     * {@link RideTiltCameraCarryMixin}（把相机搬到车体法线上的刚性眼点）——
+     * 两条合起来才是「视角歪 + 位置也动」。只留这条的话，车厢会从脚下滑过去
+     * （眼点与刚性眼点差 {@code 眼高·sin(坡角)}，8.5° 约 0.24 m）。
+     *
      * <p>{@code require = 0}：原版改了这段代码就安静跳过（不崩），由
      * {@code TrainTiltView.noteCameraRoll} 的「注入点已命中」首帧日志 + 插件 {@code postApply}
      * 的「mixin 已注入」信标给正面证据（与另外两条倾斜 mixin 同一套探针）。

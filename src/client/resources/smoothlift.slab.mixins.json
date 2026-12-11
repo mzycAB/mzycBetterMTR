@@ -1,0 +1,14 @@
+{
+	"required": false,
+	"minVersion": "0.8",
+	"package": "smooth.lift.client.mixin.slab",
+	"compatibilityLevel": "JAVA_17",
+	"client": [
+		"SlabRailMathMixin",
+		"SlabRenderRailsMixin",
+		"SlabNodeRenderMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

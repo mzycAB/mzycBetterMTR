@@ -25,6 +25,8 @@ import smooth.lift.EscalatorSpeedData;
 import smooth.lift.EscalatorSpeedManager;
 import smooth.lift.EscalatorUtil;
 import smooth.lift.SmoothLift;
+import smooth.lift.client.slab.SlabRailOffsets;
+import smooth.lift.slab.SlabNodes;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -216,6 +218,13 @@ public class SmoothLiftClient implements ClientModInitializer {
         //   写进玩家视角。两个 mixin 只做「记录」（可能在渲染线程），真正的写入在这里（主线程），
         //   与 MTR 自己的行为最多差一帧。
         ClientTickEvents.END_CLIENT_TICK.register(TrainTiltView::onClientTick);
+
+        // 【1.41.1204】半砖轨道节点的钢轨偏移：每秒把解析编号 +1（自愈 —— 区块加载、
+        //   节点被别的模组/指令换掉时，最多一秒内钢轨高度重新对齐）。
+        //   没装 MTR 时连这个类都不碰（SlabRailOffsets 的静态方法里引用了 MTR 的客户端数据）。
+        if (SlabNodes.mtrPresent()) {
+            ClientTickEvents.END_CLIENT_TICK.register(SlabRailOffsets::onClientTick);
+        }
 
         // 拿着石斧右键扶梯 -> 打开速度输入界面
         UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {

@@ -14,16 +14,26 @@ _repair_audio/
 _tools_port/
 _port135/
 _mtr410/
+_dbg_*/
 
 # ---- 本地校验工具 _tools 的派生产物（含本机绝对路径，别提交）----
 _tools/runtime.cp
 _tools/out/
-# 校验脚本的其它临时输出目录（out-jar / out-nbt …）：里面只是编译出来的 .class
 _tools/out*/
 
 # ---- 参考 MTR jar 的工程内拷贝（>100MB，超 GitHub 100MB 单文件硬上限，push 会被拒）----
 # 参考 jar 统一放 桌面/2/mtr/，工程内不要再放。
+# 例外：libs/mtr-*.jar 是编译期依赖（半砖节点要继承 MTR 的 BlockNode / 需要 MTR3 的 Rail），
+# 本机必须有，但**不要提交**（MTR4 85～111MB，MTR3 60+MB）。
 _mtr*.jar
+libs/mtr-*.jar
+
+# ---- 构建 / API 导出日志（临时产物，随手删）----
+build-log*.txt
+build-jar-log*.txt
+api_dump*.txt
+_all_result.txt
+*.log
 
 # ---- 游戏运行时 ----
 run/

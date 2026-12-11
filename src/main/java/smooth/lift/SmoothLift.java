@@ -33,6 +33,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import smooth.lift.slab.SlabNodes;
 
 import java.util.Locale;
 import java.util.Map;
@@ -557,6 +558,10 @@ public class SmoothLift implements ModInitializer {
 
         // 【1.18.1204】地图图片方块（shsubwaypicture 命名空间，12 个方块 + 物品组）
         PictureBlocks.register();
+
+        // 【1.41.1204】半砖轨道节点（从 mtrSlabNode 模组移植，mtrslab 命名空间）：方块 + 物品 + 物品组。
+        // 没装 MTR 时内部直接跳过（不硬依赖），装了才真正注册。
+        SlabNodes.register();
 
         // 指令树全部在 registerCommands 里注册（抽出来是为了能脱离游戏环境做指令树校验）
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
