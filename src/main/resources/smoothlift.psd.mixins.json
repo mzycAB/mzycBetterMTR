@@ -22,7 +22,8 @@
     "Mtr4RideTiltPositionMixin",
     "Mtr4RideTiltMovementMixin",
     "RideTiltPlayerRenderMixin",
-    "RideTiltCameraRollMixin"
+    "RideTiltCameraRollMixin",
+    "RideTiltCameraCarryMixin"
   ],
   "injectors": {
     "defaultRequire": 1

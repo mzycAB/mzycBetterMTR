@@ -23,6 +23,8 @@ mixin {
     config 'smoothlift.psd.mixins.json'
     config 'smoothlift.client.mixins.json'
     config 'smoothlift.sodium.mixins.json'
+    // 【1.41.11182】半砖轨道节点（@Pseudo，目标全是 MTR4 的类）：未装 MTR 时整份静默跳过。
+    config 'smoothlift.slab.mixins.json'
 }
 
 repositories {
@@ -37,6 +39,31 @@ dependencies {
     minecraft "net.minecraftforge:forge:${project.forge_version}"
     compileOnly "org.spongepowered:mixin:${project.mixin_version}"
     annotationProcessor "org.spongepowered:mixin:${project.mixin_version}:processor"
+
+    // 【1.41.11182】半砖轨道节点要编译期继承 MTR 的 BlockNode、并引用 RailMath / RenderRails。
+    // MTR4 的 Forge 产物里类名/成员名都是它自己的（未参与 SRG 重命名），所以直接当普通
+    // classpath 用即可，不需要 fg.deobf。jar 不入库（见 .gitignore）；换路径用 -Pmtr_jar=<路径>。
+    def mtrJar = file(project.findProperty('mtr_jar') ?: 'libs/mtr-4.0.5-forge.jar')
+    if (!mtrJar.exists()) {
+        throw new GradleException(
+            "缺少 MTR 参考 jar：${mtrJar}\n" +
+            "半砖轨道节点需要编译期引用 MTR 的 BlockNode。请把 MTR-forge-4.0.5+1.18.2.jar " +
+            "放到工程 libs/mtr-4.0.5-forge.jar，或用 -Pmtr_jar=<绝对路径> 指定。")
+    }
+    compileOnly files(mtrJar)
+
+    // 【MTR3】半砖轨道节点的 MTR 3 版：方块要继承 mtr.block.BlockNode，还要引用
+    // mtr.data.Rail / mtr.client.ClientData。MTR 3 的 jar 里只有 MC 成员名是 SRG，
+    // mtr.* 自己的类名/成员名都是原名 —— 我们只碰 mtr.* 的类型和成员，
+    // 原版调用一律走 Forge 的 official 映射，所以同样直接当普通 classpath 用。
+    def mtr3Jar = file(project.findProperty('mtr3_jar') ?: 'libs/mtr-3.2.2-forge.jar')
+    if (!mtr3Jar.exists()) {
+        throw new GradleException(
+                "缺少 MTR 3 参考 jar：${mtr3Jar}\n" +
+                "MTR 3 版半砖节点需要编译期引用 mtr.block.BlockNode。请把 MTR-forge-1.18.2-3.2.2-hotfix-1.jar " +
+                "放到工程 libs/mtr-3.2.2-forge.jar，或用 -Pmtr3_jar=<绝对路径> 指定。")
+    }
+    compileOnly files(mtr3Jar)
 }
 
 java {
@@ -65,7 +92,7 @@ jar {
             'Implementation-Title'  : 'mzycBetterMTR',
             'Implementation-Version': project.version,
             'Implementation-Vendor' : 'mzycAB',
-            'MixinConfigs'          : 'smooth_escalator.mixins.json,smoothlift.client.mixins.json,smoothlift.mtr.mixins.json,smoothlift.psd.mixins.json,smoothlift.sodium.mixins.json'
+            'MixinConfigs'          : 'smooth_escalator.mixins.json,smoothlift.client.mixins.json,smoothlift.mtr.mixins.json,smoothlift.psd.mixins.json,smoothlift.sodium.mixins.json,smoothlift.slab.mixins.json'
         ])
     }
 }

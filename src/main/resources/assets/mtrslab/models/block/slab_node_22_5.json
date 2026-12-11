@@ -1,0 +1,61 @@
+{
+	"parent": "block/block",
+	"textures": {
+		"particle": "mtr:block/metal",
+		"wood": "block/oak_log"
+	},
+	"elements": [
+		{
+			"from": [ 0, -8, 6 ],
+			"to": [ 16, -7, 10 ],
+			"rotation": { "angle": -22.5, "axis": "y", "origin": [ 8, -8, 8 ] },
+			"faces": {
+				"down": { "texture": "#wood", "cullface": "down" },
+				"up": { "texture": "#wood" },
+				"north": { "texture": "#wood" },
+				"south": { "texture": "#wood" },
+				"east": { "texture": "#wood" },
+				"west": { "texture": "#wood" }
+			}
+		},
+		{
+			"from": [ 1, -7, 7 ],
+			"to": [ 2, 4, 9 ],
+			"rotation": { "angle": -22.5, "axis": "y", "origin": [ 8, -8, 8 ] },
+			"faces": {
+				"down": { "texture": "#particle" },
+				"up": { "texture": "#particle" },
+				"north": { "texture": "#particle" },
+				"south": { "texture": "#particle" },
+				"east": { "texture": "#particle" },
+				"west": { "texture": "#particle" }
+			}
+		},
+		{
+			"from": [ 14, -7, 7 ],
+			"to": [ 15, 4, 9 ],
+			"rotation": { "angle": -22.5, "axis": "y", "origin": [ 8, -8, 8 ] },
+			"faces": {
+				"down": { "texture": "#particle" },
+				"up": { "texture": "#particle" },
+				"north": { "texture": "#particle" },
+				"south": { "texture": "#particle" },
+				"east": { "texture": "#particle" },
+				"west": { "texture": "#particle" }
+			}
+		},
+		{
+			"from": [ 0, 4, 7.5 ],
+			"to": [ 16, 8, 8.5 ],
+			"rotation": { "angle": -22.5, "axis": "y", "origin": [ 8, -8, 8 ] },
+			"faces": {
+				"down": { "texture": "#particle" },
+				"up": { "texture": "#particle" },
+				"north": { "texture": "#particle" },
+				"south": { "texture": "#particle" },
+				"east": { "texture": "#particle" },
+				"west": { "texture": "#particle" }
+			}
+		}
+	]
+}

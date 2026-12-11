@@ -3,6 +3,7 @@ package smooth.lift;
 import java.util.function.Supplier;
 
 import smooth.lift.compat.FabricItemGroup;
+import smooth.lift.slab.SlabNodes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -82,6 +83,13 @@ public final class PictureBlocks {
                 entries.accept(new ItemStack(FLAT_TR_SMALL.get()));
                 entries.accept(new ItemStack(FLAT_BL_SMALL.get()));
                 entries.accept(new ItemStack(FLAT_BR_SMALL.get()));
+
+                // 【1.41.11182】半砖轨道节点放在本标签**最后一项**。
+                // ★ 先问 SlabNodes.available()：没装 MTR、或 ID 被旧模组 mtrslab 占着时它不注册，
+                //   这里就自动跳过——绝不会造出一个不存在的 ItemStack。
+                if (SlabNodes.available()) {
+                    entries.accept(SlabNodes.displayStack());
+                }
             })
             .build();
 

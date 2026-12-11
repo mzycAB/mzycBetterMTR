@@ -10,6 +10,7 @@ import net.minecraftforge.api.distmarker.Dist;
 import smooth.lift.PictureBlocks;
 import smooth.lift.SmoothLift;
 import smooth.lift.net.SLNet;
+import smooth.lift.slab.SlabNodes;
 
 /**
  * Forge 1.18.2 的模组入口。
@@ -38,6 +39,8 @@ public class SmoothLiftForge {
         // 让构造与注册发生在 RegistryEvent 窗口内（此时注册表才被解冻）。
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
         PictureBlocks.init(modEventBus);
+        // 【1.41.11182】半砖轨道节点（mtrslab 命名空间）：没装 MTR4 时内部自己跳过。
+        SlabNodes.register(modEventBus);
 
         new SmoothLift().onInitialize();
 

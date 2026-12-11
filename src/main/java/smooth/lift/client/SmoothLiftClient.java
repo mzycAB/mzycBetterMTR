@@ -25,6 +25,9 @@ import smooth.lift.EscalatorSpeedData;
 import smooth.lift.EscalatorSpeedManager;
 import smooth.lift.EscalatorUtil;
 import smooth.lift.SmoothLift;
+import smooth.lift.client.slab.SlabRailOffsets;
+import smooth.lift.client.slab.SlabRailOffsetsMtr3;
+import smooth.lift.slab.SlabNodes;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -214,6 +217,18 @@ public class SmoothLiftClient implements ClientModInitializer {
 
         // 【1.31.1204】玩家视角随列车倾斜：每 tick 认「下车」/ 打诊断心跳
         ClientTickEvents.END_CLIENT_TICK.register(TrainTiltView::onClientTick);
+
+        // 【1.41.11182】半砖轨道节点：每 20 tick 刷新一次轨道高度缓存（bumpEpoch）。
+        //   ★ 用 SlabNodes.mtrPresent() 门控：没装 MTR 时连这个类都不碰
+        //     （SlabRailOffsets 的静态方法里引用了 MTR 的客户端数据）。
+        //   ★ MTR4 / MTR3 各有一个解析器（数据来源不同：MTR4 的 RailMath / MTR3 的 Rail），
+        //     同时只可能有一个在；两个都按「那一版 MTR 在不在」单独门控。
+        if (SlabNodes.mtr4Present()) {
+            ClientTickEvents.END_CLIENT_TICK.register(SlabRailOffsets::onClientTick);
+        }
+        if (SlabNodes.mtr3Present()) {
+            ClientTickEvents.END_CLIENT_TICK.register(SlabRailOffsetsMtr3::onClientTick);
+        }
         // 【1.37】「未导入补丁」提示窗：待办倒计时到点且没有别的界面时弹窗。
         ClientTickEvents.END_CLIENT_TICK.register(RepairNoticeClient::onClientTick);
 
