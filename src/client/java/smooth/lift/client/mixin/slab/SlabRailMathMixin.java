@@ -17,6 +17,11 @@ import smooth.lift.client.slab.SlabRailMath;
  * {@code render}（轨道、信号、箭头绘制）调用，所以只改这里就能保证「轨道、列车、人」
  * 三者始终在同一个高度上，不会出现列车浮空或人陷进车底。</p>
  *
+ * <p><b>注意（1.42.1204 修「列车浮空」）：</b>客户端列车取位用的并不是
+ * {@code MinecraftClientData.positionsToRail} 里的这些轨道，而是 MTR 自己用
+ * {@code PathData#defaultRail()} 现造的合成轨道 —— 那份偏移由
+ * {@code SlabPathDataMixin} 单独补，两个 mixin 缺一不可。</p>
+ *
  * <p>偏移量沿轨道线性插值：两端都是半砖节点就是整体下沉 0.5 格；一端普通一端半砖，
  * 就是一段 0.5 格的缓坡。</p>
  *

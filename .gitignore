@@ -4,8 +4,11 @@
 .gradle/
 build/
 out/
+remappedSrc/
 classes/
 *.class
+.fabric/
+gradle-app.setting
 
 # ---- 本地临时 / 移植 / 对照目录（不属于源码）----
 _baseline/
@@ -26,7 +29,8 @@ _tools/out*/
 # 例外：libs/mtr-*.jar 是编译期依赖（半砖节点要继承 MTR 的 BlockNode / 需要 MTR3 的 Rail），
 # 本机必须有，但**不要提交**（MTR4 85～111MB，MTR3 60+MB）。
 _mtr*.jar
-libs/mtr-*.jar
+/*.jar
+libs/*.jar
 
 # ---- 构建 / API 导出日志（临时产物，随手删）----
 build-log*.txt
@@ -38,6 +42,8 @@ _all_result.txt
 # ---- 游戏运行时 ----
 run/
 logs/
+crash-reports/
+saves/
 
 # ---- IDE ----
 .idea/
