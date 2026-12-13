@@ -538,17 +538,17 @@ public class LiftToneSetupScreen extends Screen {
     /**
      * 当前竖井列、这一项**实际生效**的 audioId（界面拿它打 ✓）。
      *
-     * <p>★【09-29 · 二改】多一层**闸门折返**：本维度这项子开关关着时（指令
-     * {@code /lifthelp <项> off}，或预设里那句 {@code lifthelp <项> -f off} 关掉的），
-     * 播放端第一道门就整项跳过（{@code LiftChimePlayer#liftToneCustomId}）——
-     * 此时**素材设成什么都不会出声**，界面就该如实显示成「不播」，
-     * 而不是让「默认」打着 ✓ 却不响（这正是 LOG6 那个观感）。
+     * <p>★【09-29 · 二改】多一层**闸门折返**：闸门关着时素材设成什么都不会出声，界面就如实显示成「不播」。
      *
-     * <p>⇒ 子开关关 → 返回 {@link EscalatorSpeedData#LIFT_TONE_OFF}；否则返回素材层的值
-     * （镜像里没有 → 默认）。
+     * <p>★★【1.40】闸门是**两层**（与素材表对称）：「这条直梯这一项被界面打开过」{@code ||}
+     * 「维度子开关开着」—— 走 {@link EscalatorSpeedManager#isLiftToneEnabled(Level, long, String)}，
+     * 与播放端 {@code LiftChimePlayer#liftToneCustomId} **同一条判据**（两处必须一致，
+     * 否则又会出现「界面 ✓、实际不响」）。
+     *
+     * <p>⇒ 闸门关 → 返回 {@link EscalatorSpeedData#LIFT_TONE_OFF}；否则返回素材层的值（镜像里没有 → 默认）。
      */
     private String currentValue(Level level, String which) {
-        if (level != null && !EscalatorSpeedManager.isLiftToneEnabled(level, which)) {
+        if (level != null && !EscalatorSpeedManager.isLiftToneEnabled(level, key, which)) {
             return EscalatorSpeedData.LIFT_TONE_OFF;
         }
         EscalatorSpeedData.LiftToneAudio tone =
@@ -743,9 +743,9 @@ public class LiftToneSetupScreen extends Screen {
 
     /** 一级菜单：只画每行那个「音量」小标签（画出来的，不是按钮）；底部不再有任何状态字。 */
     private void renderMainPage(GuiGraphics guiGraphics) {
-        // 每行按钮右边的「音量」标签
+        // 每行按钮右边的「音量」标签（四提示音 + 【1.39】第五行电梯 BGM）
         int y = LIST_TOP + 10;
-        for (int i = 0; i < PAGES.length; i++) {
+        for (int i = 0; i < PAGES.length + 1; i++) {
             guiGraphics.drawString(this.font, Component.literal(VOLUME_LABEL),
                     mainRowLabelX(), y + 6, 0xFFFFFF, false);
             y += ROW_H;
