@@ -1,11 +1,18 @@
 package smooth.lift.client.slab;
 
+import java.util.HashMap;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
+import org.mtr.core.data.PathData;
 import org.mtr.core.data.Position;
+import org.mtr.core.data.Rail;
 import org.mtr.core.data.RailMath;
 import org.mtr.mod.client.MinecraftClientData;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 【1.41.1204】负责判断「这一段轨道是否落在半砖节点上」，并把偏移量写进 MTR 的 {@code RailMath}。
@@ -18,6 +25,18 @@ import org.mtr.mod.client.MinecraftClientData;
  *
  * <p>偏移量按端点各自计算：节点下面真的是半格高的面（半砖等）才下沉 0.5 格，
  * 下面是一整块方块或者空气就保持原生高度 —— 所以任何摆法都不会出现钢轨被埋进方块里。</p>
+ *
+ * <h2>★ 1.42 修「列车浮空」</h2>
+ * <p>轨道渲染用的是 {@code MinecraftClientData.positionsToRail} 里的轨道对象，上面的偏移够用；
+ * 但**列车取位不走它**：MTR 客户端每次收到列车数据包，都会用
+ * {@code PathData.writePathCache(paths, new MinecraftClientData(), ...)} 重建列车路径 ——
+ * 传进去的是一个空的 {@code Data}，查不到轨道，于是每个路径段都由 {@link PathData#defaultRail()}
+ * 现造一条合成轨道。合成轨道不在 {@code positionsToRail} 里，{@link #resolveAll()} 永远碰不到它们，
+ * 偏移恒为 0 —— 这就是「钢轨压到半砖面上了、列车还浮在半空」。</p>
+ *
+ * <p>修法：{@code SlabPathDataMixin} 在 {@code defaultRail()} 返回时，用同一套端点偏移写入合成轨道的
+ * {@code RailMath}（{@link #applyToSyntheticRail}）。之后列车的 {@code getPosition}、转向架、
+ * 车门 / 地板判定、乘车玩家位置全部跟着下沉，与钢轨严丝合缝。</p>
  */
 public final class SlabRailOffsets {
 
@@ -34,12 +53,30 @@ public final class SlabRailOffsets {
 
     private static int ticks;
 
+    private static final Logger LOGGER = LoggerFactory.getLogger("smoothlift");
+
+    /**
+     * 节点坐标 → 偏移量 的缓存（键为 {@link BlockPos#asLong()}）。
+     *
+     * <p>【1.42】列车路径每收到一次数据包就会把所有 {@code PathData} 重建一遍，端点查询量按
+     * 「列车数 × 路径段数」算；没有缓存的话每刻要查几千次方块状态。这里按秒清空
+     * （跟随 {@link #bumpEpoch()}），和轨道本身 1 秒自愈的节奏一致。</p>
+     */
+    private static final Map<Long, Double> OFFSET_CACHE = new HashMap<>();
+
+    /** 缓存所属的世界；换维度时整体作废（同一个坐标在两界含义不同）。 */
+    private static Level cachedLevel;
+
+    /** 只打一次「列车路径也套上了半砖偏移」的日志，方便实机确认补丁生效。 */
+    private static boolean loggedSyntheticRail;
+
     private SlabRailOffsets() {
     }
 
     /** 编号 +1：下一次渲染时会重新解析所有轨道（用于区块加载、方块被替换等情况自愈）。 */
     public static void bumpEpoch() {
         epoch++;
+        OFFSET_CACHE.clear();
     }
 
     /**
@@ -93,12 +130,63 @@ public final class SlabRailOffsets {
     /**
      * 某个节点方块对应的竖向偏移：它下面是半格高的面（顶面在 y+0.25～y+0.75 之间）就返回 -0.5，
      * 否则返回 0，让钢轨保持 MTR 原生高度。
+     *
+     * <p>【1.42】结果按秒缓存（见 {@link #OFFSET_CACHE}）：列车路径重建时会大面积重复查询同一批节点。</p>
      */
     public static double offsetAt(Level level, BlockPos nodePos) {
-        return SlabNodeOffset.offsetAt(level, nodePos);
+        if (level == null || nodePos == null || !level.hasChunkAt(nodePos)) {
+            return 0.0D;
+        }
+        if (level != cachedLevel) {
+            cachedLevel = level;
+            OFFSET_CACHE.clear();
+        }
+        final long key = nodePos.asLong();
+        final Double cached = OFFSET_CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        // 下方区块还没加载时不缓存，等加载好下一帧就能立刻算对，而不是带着 0 等一秒自愈
+        if (!level.hasChunkAt(nodePos.below())) {
+            return 0.0D;
+        }
+        final double offset = SlabNodeOffset.offsetAt(level, nodePos);
+        OFFSET_CACHE.put(key, offset);
+        return offset;
     }
 
     public static double offsetAt(Level level, Position position) {
         return offsetAt(level, new BlockPos((int) position.getX(), (int) position.getY(), (int) position.getZ()));
+    }
+
+    /**
+     * 【1.42】给 MTR 客户端替列车现造的「合成轨道」写入半砖偏移（由 {@code SlabPathDataMixin} 在
+     * {@code PathData#defaultRail()} 返回时调用）。
+     *
+     * <p>为什么必须单独处理：列车取位用的是 {@code PathData}，而客户端收到列车数据包时会用
+     * 一个**空的** {@code MinecraftClientData} 重建路径，查不到真实轨道，于是每个路径段都用
+     * {@code defaultRail()} 新造一条轨道。这些轨道不在 {@code positionsToRail} 里，
+     * {@link #resolveAll()} 永远碰不到它们 —— 只修真实轨道的话，就是「钢轨落下去、列车浮在半空」。</p>
+     *
+     * @param rail 刚造出来的合成轨道
+     * @param path 该轨道所属的路径段，用它的两个端点位置决定两端偏移
+     */
+    public static void applyToSyntheticRail(Rail rail, PathData path) {
+        if (rail == null || path == null || !(rail.railMath instanceof SlabRailMath math)) {
+            return;
+        }
+        // 只在客户端世界读方块状态；服务端线程 / 主菜单不碰
+        final Level level = Minecraft.getInstance().level;
+        if (!(level instanceof ClientLevel)) {
+            return;
+        }
+        // 合成轨道由 PathData 的起点/终点现造，RailMath 的起点同样是 compareTo 较小的一端
+        final double startOffset = offsetAt(level, path.getOrderedPosition1());
+        final double endOffset = offsetAt(level, path.getOrderedPosition2());
+        math.mbm$setOffsets(startOffset, endOffset, epoch);
+        if (!loggedSyntheticRail && (startOffset != 0.0D || endOffset != 0.0D)) {
+            loggedSyntheticRail = true;
+            LOGGER.info("[SmoothLift/Slab] 列车路径（PathData 合成轨道）已套用半砖偏移 {} 格", SLAB_OFFSET);
+        }
     }
 }
