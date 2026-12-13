@@ -7,6 +7,9 @@ out/
 classes/
 *.class
 
+# ---- 中断的 remap 留下的重命名备份 ----
+*.jar.backup
+
 # ---- 本地临时 / 移植 / 对照目录（不属于源码）----
 _baseline/
 _bak_*/
@@ -15,6 +18,9 @@ _tools_port/
 _port135/
 _mtr410/
 _dbg_*/
+_vt/
+_scratch*/
+prod_test/
 
 # ---- 本地校验工具 _tools 的派生产物（含本机绝对路径，别提交）----
 _tools/runtime.cp
@@ -34,10 +40,12 @@ build-jar-log*.txt
 api_dump*.txt
 _all_result.txt
 *.log
+*.log.gz
 
 # ---- 游戏运行时 ----
 run/
 logs/
+crash-reports/
 
 # ---- IDE ----
 .idea/
