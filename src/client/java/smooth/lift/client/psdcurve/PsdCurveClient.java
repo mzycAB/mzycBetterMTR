@@ -24,6 +24,11 @@ public final class PsdCurveClient {
             CompoundTag tag = buf.readNbt();
             client.execute(() -> ClientPsdCurve.applyTag(tag));
         });
+        // /wqpbm clear：服务端发来确认请求，客户端弹窗；确认后再发包回服务端执行删除。
+        ClientPlayNetworking.registerGlobalReceiver(PsdCurveNet.OPEN_CLEAR_CONFIRM_CHANNEL, (client, handler, buf, responseSender) -> {
+            final String dimension = buf.readUtf();
+            client.execute(() -> ClientPsdCurve.openClearConfirm(dimension));
+        });
 
         ClientTickEvents.END_CLIENT_TICK.register(ClientPsdCurve::tick);
         if (PsdCurveCarrierBlock.BE_TYPE != null) {

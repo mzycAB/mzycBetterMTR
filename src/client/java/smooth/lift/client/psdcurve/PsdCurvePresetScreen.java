@@ -78,7 +78,10 @@ public class PsdCurvePresetScreen extends Screen {
     private EditBox specialGapBox;
     private EditBox frontOffsetBox;
     private EditBox backOffsetBox;
+    private EditBox verticalOffsetBox;
+    private EditBox longitudinalOffsetBox;
     private EditBox offsetBox;
+    private EditBox deepPlatformBox;
     private Button platformBtn;
     private Button doorBtn;
     private Button glassBtn;
@@ -121,6 +124,10 @@ public class PsdCurvePresetScreen extends Screen {
         } catch (Throwable t) {
             return rl.toString();
         }
+    }
+
+    private static String platformName(String id) {
+        return id == null || id.isEmpty() ? "无" : blockName(id);
     }
 
     private static ItemStack blockIcon(String id) {
@@ -174,6 +181,8 @@ public class PsdCurvePresetScreen extends Screen {
     @Override
     protected void init() {
         platformOptions.clear();
+        // 第一项「无」= 只铺门/玻璃/转角，不铺弯曲站台
+        platformOptions.add("");
         for (String id : MTR_PLATFORM_BLOCKS) {
             if (blockExists(id)) {
                 platformOptions.add(id);
@@ -181,9 +190,9 @@ public class PsdCurvePresetScreen extends Screen {
         }
         if (preset.platformBlock != null && !preset.platformBlock.isEmpty()
                 && !platformOptions.contains(preset.platformBlock) && blockExists(preset.platformBlock)) {
-            platformOptions.add(0, preset.platformBlock);
+            platformOptions.add(1, preset.platformBlock);
         }
-        if (platformOptions.isEmpty()) {
+        if (platformOptions.size() <= 1) {
             platformOptions.add("mtr:platform");
         }
 
@@ -200,71 +209,91 @@ public class PsdCurvePresetScreen extends Screen {
 
         // 屏蔽门 / 玻璃 / 转角玻璃样式：同一行三个下拉框（各自带缩略图）
         doorBtn = Button.builder(Component.literal(""), b -> toggleDropdown(DD_DOOR))
-                .bounds(fieldX, y, 74, 20).build();
+                .bounds(fieldX, y, 76, 20).build();
         addRenderableWidget(doorBtn);
         glassBtn = Button.builder(Component.literal(""), b -> toggleDropdown(DD_GLASS))
-                .bounds(fieldX + 77, y, 74, 20).build();
+                .bounds(fieldX + 80, y, 76, 20).build();
         addRenderableWidget(glassBtn);
         endBtn = Button.builder(Component.literal(""), b -> toggleDropdown(DD_END))
-                .bounds(fieldX + 154, y, 82, 20).build();
+                .bounds(fieldX + 160, y, 76, 20).build();
         addRenderableWidget(endBtn);
         y += ROW_STEP;
 
+        // 【1.45.1204】玻璃拼接 / 插入端玻璃：各占一半；吊板内容移到下一行「特殊格吊板」旁边
+        final int halfBtnW = (fieldW - 4) / 2; // 116
         glassJoinBtn = Button.builder(Component.literal(PsdCurvePreset.glassJoinedName(preset.glassJoined)), b -> {
             preset.glassJoined = !preset.glassJoined;
             b.setMessage(Component.literal(PsdCurvePreset.glassJoinedName(preset.glassJoined)));
-        }).bounds(fieldX, y, 76, 20).build();
+        }).bounds(fieldX, y, halfBtnW, 20).build();
         addRenderableWidget(glassJoinBtn);
-        // 【修订】吊板内容按钮：放在「玻璃拼接」和「插入端玻璃」之间，循环 全部→目的地→线路图→无
-        beamContentBtn = Button.builder(Component.literal(PsdCurvePreset.beamContentName(preset.beamContent)), b -> {
-            preset.beamContent = PsdCurvePreset.nextBeamContent(preset.beamContent);
-            b.setMessage(Component.literal(PsdCurvePreset.beamContentName(preset.beamContent)));
-        }).bounds(fieldX + 80, y, 76, 20).build();
-        addRenderableWidget(beamContentBtn);
         glassPlacementBtn = Button.builder(Component.literal(PsdCurvePreset.glassPlacementName(preset.glassPlacement)), b -> {
             preset.glassPlacement = PsdCurvePreset.nextGlassPlacement(preset.glassPlacement);
             b.setMessage(Component.literal(PsdCurvePreset.glassPlacementName(preset.glassPlacement)));
-        }).bounds(fieldX + 160, y, 76, 20).build();
+        }).bounds(fieldX + halfBtnW + 4, y, halfBtnW, 20).build();
         addRenderableWidget(glassPlacementBtn);
         y += ROW_STEP;
 
+        // 特殊格吊板 / 吊板内容：同一行各占一半
         specialMapBtn = Button.builder(Component.literal(specialMapName(preset.specialGlassRouteMap)), b -> {
             preset.specialGlassRouteMap = !preset.specialGlassRouteMap;
             b.setMessage(Component.literal(specialMapName(preset.specialGlassRouteMap)));
-        }).bounds(fieldX, y, fieldW, 20).build();
+        }).bounds(fieldX, y, halfBtnW, 20).build();
         addRenderableWidget(specialMapBtn);
+        beamContentBtn = Button.builder(Component.literal(PsdCurvePreset.beamContentName(preset.beamContent)), b -> {
+            preset.beamContent = PsdCurvePreset.nextBeamContent(preset.beamContent);
+            b.setMessage(Component.literal(PsdCurvePreset.beamContentName(preset.beamContent)));
+        }).bounds(fieldX + halfBtnW + 4, y, halfBtnW, 20).build();
+        addRenderableWidget(beamContentBtn);
         y += ROW_STEP;
 
-        // 幕墙玻璃排布：正常格 / 每几次后特殊 / 特殊格
-        gapBox = new EditBox(this.font, fieldX, y, 62, 18, Component.literal("正常格"));
+        // 幕墙玻璃排布：正常格 / 每几次后特殊 / 特殊格（3 个输入框等宽各占 1/3）
+        final int thirdBoxW = (fieldW - 8) / 3; // 76
+        gapBox = new EditBox(this.font, fieldX, y, thirdBoxW, 18, Component.literal("正常格"));
         gapBox.setMaxLength(3);
         gapBox.setValue(String.valueOf(preset.glassGap));
         addRenderableWidget(gapBox);
-        specialEveryBox = new EditBox(this.font, fieldX + 65, y, 52, 18, Component.literal("次数"));
+        specialEveryBox = new EditBox(this.font, fieldX + thirdBoxW + 4, y, thirdBoxW, 18, Component.literal("次数"));
         specialEveryBox.setMaxLength(3);
         specialEveryBox.setValue(String.valueOf(preset.glassSpecialEvery));
         addRenderableWidget(specialEveryBox);
-        specialGapBox = new EditBox(this.font, fieldX + 121, y, 115, 18, Component.literal("特殊格"));
+        specialGapBox = new EditBox(this.font, fieldX + (thirdBoxW + 4) * 2, y, thirdBoxW, 18, Component.literal("特殊格"));
         specialGapBox.setMaxLength(3);
         specialGapBox.setValue(String.valueOf(preset.glassSpecialGap));
         addRenderableWidget(specialGapBox);
         y += ROW_STEP;
 
-        // 前偏移 / 后偏移（可负：负=向内，正=向外）
-        frontOffsetBox = new EditBox(this.font, fieldX, y, 113, 18, Component.literal("前偏移"));
+        // 前偏移 / 后偏移（可负：负=向内，正=向外）；宽度与上方 1/2 按钮一致（116，间距 4）
+        final int halfFieldX2 = fieldX + halfBtnW + 4; // 120
+        frontOffsetBox = new EditBox(this.font, fieldX, y, halfBtnW, 18, Component.literal("前偏移"));
         frontOffsetBox.setMaxLength(8);
         frontOffsetBox.setValue(trimNumber(preset.frontOffset));
         addRenderableWidget(frontOffsetBox);
-        backOffsetBox = new EditBox(this.font, fieldX + 123, y, 113, 18, Component.literal("后偏移"));
+        backOffsetBox = new EditBox(this.font, halfFieldX2, y, halfBtnW, 18, Component.literal("后偏移"));
         backOffsetBox.setMaxLength(8);
         backOffsetBox.setValue(trimNumber(preset.backOffset));
         addRenderableWidget(backOffsetBox);
         y += ROW_STEP;
 
-        offsetBox = new EditBox(this.font, fieldX, y, 110, 18, Component.literal("偏移"));
+        offsetBox = new EditBox(this.font, fieldX, y, halfBtnW, 18, Component.literal("轨道中心外移"));
         offsetBox.setMaxLength(6);
         offsetBox.setValue(trimNumber(preset.offset));
         addRenderableWidget(offsetBox);
+        // 【1.45.1204】深出站台：轨道中心外移右侧；首次加模组默认 0
+        deepPlatformBox = new EditBox(this.font, halfFieldX2, y, halfBtnW, 18, Component.literal("深出站台"));
+        deepPlatformBox.setMaxLength(3);
+        deepPlatformBox.setValue(String.valueOf(PsdCurvePreset.clampDeepPlatform(preset.deepPlatform)));
+        addRenderableWidget(deepPlatformBox);
+        y += ROW_STEP;
+
+        // 上下偏移（正=上，负=下）/ 左右偏移（正=前端(B)，负=后端(A)）
+        verticalOffsetBox = new EditBox(this.font, fieldX, y, halfBtnW, 18, Component.literal("上下偏移"));
+        verticalOffsetBox.setMaxLength(8);
+        verticalOffsetBox.setValue(trimNumber(preset.verticalOffset));
+        addRenderableWidget(verticalOffsetBox);
+        longitudinalOffsetBox = new EditBox(this.font, halfFieldX2, y, halfBtnW, 18, Component.literal("左右偏移"));
+        longitudinalOffsetBox.setMaxLength(8);
+        longitudinalOffsetBox.setValue(trimNumber(preset.longitudinalOffset));
+        addRenderableWidget(longitudinalOffsetBox);
 
         // 底部按钮：与 PsdToneSetupScreen 的「返回/刷新」相同的屏幕相对位置（cx-100 / cx+4, height-30, 96x20）
         final int btnY = this.height - 30;
@@ -457,10 +486,13 @@ public class PsdCurvePresetScreen extends Screen {
 
     private void save() {
         String blockId = preset.platformBlock == null ? "" : preset.platformBlock.trim();
-        ResourceLocation rl = ResourceLocation.tryParse(blockId);
-        if (rl == null || !BuiltInRegistries.BLOCK.containsKey(rl)) {
-            error = "站台方块类型无效";
-            return;
+        // 空串 = 站台「无」：只铺门/玻璃/转角
+        if (!blockId.isEmpty()) {
+            ResourceLocation rl = ResourceLocation.tryParse(blockId);
+            if (rl == null || !BuiltInRegistries.BLOCK.containsKey(rl)) {
+                error = "站台方块类型无效";
+                return;
+            }
         }
         int gap;
         int specialEvery;
@@ -468,7 +500,8 @@ public class PsdCurvePresetScreen extends Screen {
         try {
             gap = parseIntBox(gapBox, 2);
             specialEvery = parseIntBox(specialEveryBox, 0);
-            specialGap = parseIntBox(specialGapBox, 2);
+            // 【1.45.1204】玻璃排布第三个框（特殊格）不填写时默认 0（不再是 2）
+            specialGap = parseIntBox(specialGapBox, 0);
         } catch (Throwable t) {
             error = "玻璃排布必须是整数（正常格/次数/特殊格）";
             return;
@@ -501,6 +534,30 @@ public class PsdCurvePresetScreen extends Screen {
             error = "轨道中心外移范围 0.5 ~ 16 格";
             return;
         }
+        int deep;
+        try {
+            deep = parseIntBox(deepPlatformBox, 0);
+        } catch (Throwable t) {
+            error = "深出站台必须是整数";
+            return;
+        }
+        if (deep < 0 || deep > PsdCurvePreset.MAX_DEEP_PLATFORM) {
+            error = "深出站台范围 0~" + PsdCurvePreset.MAX_DEEP_PLATFORM + " 格";
+            return;
+        }
+        double vertical;
+        double longitudinal;
+        try {
+            vertical = parseDoubleBox(verticalOffsetBox, 0.0D);
+            longitudinal = parseDoubleBox(longitudinalOffsetBox, 0.0D);
+        } catch (Throwable t) {
+            error = "上/下偏移与左/右偏移必须是数字（可为负数）";
+            return;
+        }
+        if (vertical < -64.0D || vertical > 64.0D || longitudinal < -64.0D || longitudinal > 64.0D) {
+            error = "上/下偏移与左/右偏移范围 -64 ~ 64 格";
+            return;
+        }
         preset.platformBlock = blockId;
         preset.glassGap = gap;
         preset.glassSpecialEvery = specialEvery;
@@ -508,6 +565,9 @@ public class PsdCurvePresetScreen extends Screen {
         preset.frontOffset = front;
         preset.backOffset = back;
         preset.offset = off;
+        preset.deepPlatform = deep;
+        preset.verticalOffset = vertical;
+        preset.longitudinalOffset = longitudinal;
         preset.endType = preset.cornerStyle == PsdCurvePreset.TYPE_NONE
                 ? PsdCurvePreset.END_NONE : PsdCurvePreset.END_BOTH;
         FriendlyByteBuf buf = PacketByteBufs.create();
@@ -549,7 +609,7 @@ public class PsdCurvePresetScreen extends Screen {
             if (!icon.isEmpty()) {
                 g.renderItem(icon, bx + 3, by + 2);
             }
-            String name = blockName(preset.platformBlock);
+            String name = platformName(preset.platformBlock);
             g.drawString(this.font, name, bx + 23, by + 6, 0xFFFFFF, false);
             g.drawString(this.font, openDropdown == DD_PLATFORM ? "▲" : "▼", bx + platformBtn.getWidth() - 12, by + 6, 0xE0E0E0, false);
         }
@@ -562,15 +622,17 @@ public class PsdCurvePresetScreen extends Screen {
         drawTypeButton(g, DD_END, preset.cornerStyle, endBtn);
         g.drawString(this.font, "屏蔽门 / 玻璃 / 转角玻璃样式", labelX, y + 6, 0xE0E0E0, false);
         y += ROW_STEP;
-        g.drawString(this.font, "玻璃拼接/吊板内容/插入端玻璃", labelX, y + 6, 0xE0E0E0, false);
+        g.drawString(this.font, "玻璃拼接/插入端玻璃", labelX, y + 6, 0xE0E0E0, false);
         y += ROW_STEP;
-        g.drawString(this.font, "特殊格吊板", labelX, y + 6, 0xE0E0E0, false);
+        g.drawString(this.font, "特殊格吊板/吊板内容", labelX, y + 6, 0xE0E0E0, false);
         y += ROW_STEP;
         g.drawString(this.font, "玻璃排布（从B端数）", labelX, y + 5, 0xE0E0E0, false);
         y += ROW_STEP;
         g.drawString(this.font, "前(B)/后(A)偏移（负=向内 正=向外）", labelX, y + 5, 0xE0E0E0, false);
         y += ROW_STEP;
-        g.drawString(this.font, "轨道中心外移（格）", labelX, y + 5, 0xE0E0E0, false);
+        g.drawString(this.font, "轨道中心外移/深出站台（格）", labelX, y + 5, 0xE0E0E0, false);
+        y += ROW_STEP;
+        g.drawString(this.font, "上/下偏移 / 左/右偏移", labelX, y + 5, 0xE0E0E0, false);
 
         // 下拉列表（不透明、可滚动）。先 flush 把底层所有控件/文字提交，再画下拉底色与列表文字，
 // 保证下拉框绝对盖在按钮文字和输入框数字上方（GuiGraphics 会按渲染层批处理，不 flush 会被后面补画的文字穿透）。
@@ -609,7 +671,7 @@ public class PsdCurvePresetScreen extends Screen {
                         if (!icon.isEmpty()) {
                             g.renderItem(icon, dx + 3, ry + 2);
                         }
-                        g.drawString(this.font, blockName(id), dx + 23, ry + 6, 0xFFFFFF, false);
+                        g.drawString(this.font, platformName(id), dx + 23, ry + 6, 0xFFFFFF, false);
                     } else {
                         drawFlatIcon(g, typeIcon(openDropdown, styleValueForRow(openDropdown, i)), dx + 3, ry + 2);
                         g.drawString(this.font, opts.get(i), dx + 22, ry + 6, 0xFFFFFF, false);

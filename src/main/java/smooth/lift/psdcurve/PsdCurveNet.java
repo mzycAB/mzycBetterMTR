@@ -21,6 +21,12 @@ public final class PsdCurveNet {
     public static final ResourceLocation CYCLE_DIRECTION_CHANNEL = new ResourceLocation("smoothlift", "psd_curve_cycle_direction");
     /** 【修订】剪刀右键高屏蔽门：切换 MTR PERSISTENT 吊板形态，long runId。 */
     public static final ResourceLocation TOGGLE_BEAM_FORM_CHANNEL = new ResourceLocation("smoothlift", "psd_curve_toggle_beam_form");
+    /** 【修订】删除器右键曲线屏蔽门 → 确认弹窗点「是」后请求删除整串曲线屏蔽门：long runId。 */
+    public static final ResourceLocation DELETE_RUN_CHANNEL = new ResourceLocation("smoothlift", "psd_curve_delete_run");
+    /** /wqpbm clear：服务端让执行者客户端弹确认窗：String 维度 id。 */
+    public static final ResourceLocation OPEN_CLEAR_CONFIRM_CHANNEL = new ResourceLocation("smoothlift", "psd_curve_open_clear_confirm");
+    /** /wqpbm clear 确认后客户端请求删除该维度全部弯曲屏蔽门：String 维度 id。 */
+    public static final ResourceLocation CLEAR_DIMENSION_CHANNEL = new ResourceLocation("smoothlift", "psd_curve_clear_dimension");
 
     private PsdCurveNet() {
     }
@@ -58,6 +64,16 @@ public final class PsdCurveNet {
         ServerPlayNetworking.registerGlobalReceiver(TOGGLE_BEAM_FORM_CHANNEL, (server, player, handler, buf, responseSender) -> {
             final long runId = buf.readLong();
             server.execute(() -> PsdCurve.toggleRunBeamForm(server, player, runId));
+        });
+        // 【修订】删除器右键曲线屏蔽门 → 确认弹窗点「是」后删除这串曲线屏蔽门。
+        ServerPlayNetworking.registerGlobalReceiver(DELETE_RUN_CHANNEL, (server, player, handler, buf, responseSender) -> {
+            final long runId = buf.readLong();
+            server.execute(() -> PsdCurve.deleteRunById(server, player, runId));
+        });
+        // /wqpbm clear 确认后：删除执行者所在维度的全部弯曲屏蔽门（再次校验 OP 权限与维度）。
+        ServerPlayNetworking.registerGlobalReceiver(CLEAR_DIMENSION_CHANNEL, (server, player, handler, buf, responseSender) -> {
+            final String dimension = buf.readUtf();
+            server.execute(() -> PsdCurve.clearDimension(server, player, dimension));
         });
     }
 

@@ -83,6 +83,10 @@ public class PsdDoorMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith("Mtr3PsdDoorMixin")) {
             return mtr3Present();
         }
+        // 【1.45.1204】斜向/弯曲站台列车开门：MTR4 的 RenderVehicleHelper.canOpenDoors 目标类在才启用。
+        if (mixinClassName.endsWith("Mtr4CanOpenDoorsMixin")) {
+            return classPresent("org.mtr.mod.render.RenderVehicleHelper");
+        }
         // 【10-01】屏蔽门 PIDS 站台名掩码：MTR4 走 ArrivalResponse、MTR3 走 RenderPIDS，
         // 目标类同样是两版本 MTR 独有 ⇒ 复用 mtr4/mtr3 探测（classPresent，绝不 load 类）。
         if (mixinClassName.endsWith("Mtr4PidsNameMixin")) {

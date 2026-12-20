@@ -21,8 +21,8 @@ public final class PsdCurveRun {
     public static final int KIND_END = 2;
 
     public long id;
-    /** 数据版本：…9=PSD1/PSD2 全高插入站台转角玻璃碰撞载体；10=修正 APG 尾端误高一格并重建载体。 */
-    public int version = 10;
+    /** 数据版本：…13=按新端玻璃/后端余量排布自动重建；14=可用总长取整到最近整格，补回终点前一格；15=基准整体回退 1 格修正前移。 */
+    public int version = 15;
     /** 维度 id，例如 minecraft:overworld */
     public String dimension = "minecraft:overworld";
     /** 轨道两端节点（规范顺序：asLong 较小的是 nodeA）。 */

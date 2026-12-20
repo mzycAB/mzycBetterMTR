@@ -35,6 +35,7 @@ libs/*.jar
 # ---- 构建 / API 导出日志（临时产物，随手删）----
 build-log*.txt
 build-jar-log*.txt
+_log*.txt
 api_dump*.txt
 _all_result.txt
 *.log

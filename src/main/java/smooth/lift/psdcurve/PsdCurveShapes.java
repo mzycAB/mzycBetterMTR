@@ -130,8 +130,9 @@ public final class PsdCurveShapes {
                 }
             }
             if (!run.platformStrip.isEmpty()) {
-                // 整格站台带顶面 Y 是整数，半砖顶面是 *.5；统一用顶面减 epsilon 向下取整得到实际站台方块 Y。
-                int platformY = (int) Math.floor(run.platformStrip.get(0).y - 1.0E-4F);
+                // 站台带顶面可能因「上下偏移」落在任意小数高度：先取顶面所在方块层，再按实际小数部分做碰撞高度。
+                final float topY = run.platformStrip.get(0).y;
+                int platformY = (int) Math.floor(topY - 1.0E-4F);
                 if (by == platformY && e.platformMask == null) {
                     e.platformMask = new float[r][r];
                 }
@@ -139,7 +140,7 @@ public final class PsdCurveShapes {
                     final double half = 0.5D + 0.01D;
                     // 【性能】按格预筛站台带候选线段，256 个子格复用同一份候选，不再每个子格全量扫整条折线。
                     final int[] platformSegs = PsdCurveLayout.stripSegmentsNear(run.platformStrip, half, bx, bz);
-                    final float platformHeight = (float) run.preset.platformTopHeight();
+                    final float platformHeight = (float) Math.max(0.0625D, topY - platformY);
                     if (platformSegs != null) {
                         for (int i = 0; i < r; i++) {
                             double px = bx + (i + 0.5D) / r;

@@ -13,8 +13,11 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -44,7 +47,11 @@ public class PsdCurveCarrierBlock extends BaseEntityBlock {
             return;
         }
         Block block = new PsdCurveCarrierBlock(
-                BlockBehaviour.Properties.of().strength(-1.0F, 3600000.0F).noOcclusion().noLootTable());
+                BlockBehaviour.Properties.of().strength(-1.0F, 3600000.0F).noOcclusion().noLootTable()
+                        // 【1.45.1204】载体是动态碰撞形状，状态缓存里算出的 collisionShape 为空 ⇒ legacySolid=false
+                        // ⇒ blocksMotion()=false / canBeReplaced(Fluid)=true，流动水/岩浆会把载体方块替换掉（整段弯曲屏蔽门被冲毁）。
+                        // forceSolidOn 强制 isSolid()=true，配合下面 canBeReplaced 覆写，彻底禁止流体与活塞动它。
+                        .forceSolidOn().pushReaction(PushReaction.BLOCK));
         Registry.register(BuiltInRegistries.BLOCK, CARRIER_ID, block);
         BE_TYPE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, CARRIER_ID,
                 BlockEntityType.Builder.of(PsdCurveCarrierBlockEntity::new, block).build(null));
@@ -53,6 +60,22 @@ public class PsdCurveCarrierBlock extends BaseEntityBlock {
 
     public static boolean isCarrier(BlockState state) {
         return CARRIER != null && state != null && state.is(CARRIER);
+    }
+
+    /**
+     * 【1.45.1204】禁止流体（水/岩浆，含流动水源）把载体方块当成可替换方块冲掉。
+     * 原版 {@code BlockBehaviour.canBeReplaced(state, fluid)} 对非 solid 方块返回 true，而本方块碰撞形状
+     * 是动态计算的，状态初始化时缓存为空被当成非 solid；这里直接钉死 false。
+     */
+    @Override
+    public boolean canBeReplaced(BlockState state, Fluid fluid) {
+        return false;
+    }
+
+    /** 【1.45.1204】同理，禁止任何方块物品放进载体格（防止覆盖/替换整段弯曲屏蔽门）。 */
+    @Override
+    public boolean canBeReplaced(BlockState state, BlockPlaceContext context) {
+        return false;
     }
 
     @Override

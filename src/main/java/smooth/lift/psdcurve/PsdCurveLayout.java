@@ -143,15 +143,21 @@ public final class PsdCurveLayout {
         if (total < 1.5D) {
             return result;
         }
-        // 【修订】加上 0.5 相位后逻辑弧长必须是整数才落在方块边界（逻辑整数 ↔ 世界弧长 +0.5 = 方块边界）；
-        // 可用总长取不超过 total-0.5 的最大整数（例：两节点中心距 D 格 → 可用 D-1 格，尾端模块正好落在终点节点前一格，
-        // 不能取 total-0.5，否则尾端模块会错半格骑在终点节点方块的中线上、与转角/相邻段错位缺块）。
+        // 【修订】可用总长改为「最接近 total 的整格数」：原来取 floor(total-0.5) 会少掉终点节点前一整格，
+        // 导致明明还够一扇门却排不进去（日志里 119 格站台只排出 23 扇门）。取整后尾端模块正好占满
+        // 终点节点前最后一格，与 0.5 相位对齐。
         final double ARC_PHASE = 0.5D;
-        final double usableTotal = Math.max(0.0D, Math.floor(total - 0.5D + 1.0E-6D));
+        final double usableTotal = Math.max(0.0D, Math.round(total));
         final int platformY = (int) Math.floor(samples.get(0).y + 1.0E-4D);
-        // 下半砖站台的顶面在 platformY+0.5；整格/倒楼梯站台仍在 platformY+1。
-        final double baseY = platformY + preset.platformTopHeight();
+        // 下半砖站台的顶面在 platformY+0.5；整格/倒楼梯站台仍在 platformY+1。上下偏移正=向上。
+        final double baseY = platformY + preset.platformTopHeight() + PsdCurvePreset.clampOffset(preset.verticalOffset);
         final int carrierBaseY = (int) Math.floor(baseY + 1.0E-6D);
+        // 站台带所在的方块层（可能因上下偏移跨到相邻层），碰撞高度按带顶面的实际小数部分算。
+        final int platformCellY = (int) Math.floor(baseY - 1.0E-4D);
+        // 左右偏移：正=向前端(B)，负=向后端(A)。模块与站台带都沿各自切线平移同样的格数。
+        // v15：可用总长补回终点前一格后整串会整体向前多出一格，这里把基准整体往后回退 1 格，
+        //      使「左/右偏移=0」回到原来的对齐位置（想再往前可用 +1）。
+        final float longitudinal = (float) PsdCurvePreset.clampOffset(preset.longitudinalOffset) - 1.0F;
 
         // 2) 模块排布：端点选择 左/右/双/无（单侧端点也占 1 格）
         boolean cornerOn = preset.cornerStyle != PsdCurvePreset.TYPE_NONE;
@@ -240,53 +246,39 @@ public final class PsdCurveLayout {
                 }
             } else {
                 final int remainder = (int) Math.round(Math.max(0.0D, budget - used));
-                // 不足一组「门 + 间隔」的余量并入 A 侧第一段普通门间玻璃，保持两端都是门、
-                // 端部插入玻璃格数仍等于「正常格」；优先不塞进特殊格，避免特殊间隔凭空变长。
-                int absorbIdx = -1;
-                if (remainder > 0 && hasGaps && !gapsFromB.isEmpty()) {
-                    for (int k = gapsFromB.size() - 1; k >= 0; k--) {
-                        if (gapsFromB.get(k)[1] == 0 && gapsFromB.get(k)[0] > 0) {
-                            absorbIdx = k;
-                            break;
-                        }
-                    }
-                    if (absorbIdx < 0) {
-                        absorbIdx = gapsFromB.size() - 1;
+                // 【修订】长度余量全部铺在后端（A）转角与第一扇门之间。
+                //   后端已有的端玻璃也一起算进“后端玻璃池”：池子够「一扇正常门 + 一段正常间隔」时，
+                //   就把这一整段换成正常门/玻璃，剩下的才继续当后端玻璃 —— 否则会出现后端堆了很多玻璃、
+                //   却少一扇门的情况。
+                final int frontEndGlass = frontGlass ? endGlassCount : 0;
+                final int gapStep = Math.max(0, normalGap) + 2;
+                final int baseBack = backGlass ? endGlassCount : 0;
+                final int pool = baseBack + remainder;
+                final int extraDoors = gapStep > 0 ? pool / gapStep : 0;
+                final int backGlassFinal = pool - extraDoors * gapStep;
+                // 此时 slots 里只有后端基础玻璃，先清掉按最终数量重排
+                slots.clear();
+                for (int k = 0; k < backGlassFinal; k++) {
+                    slots.add(new double[]{PsdCurveRun.KIND_GLASS, 0.0D, 1.0D, glassType, 0.0D});
+                }
+                for (int k = 0; k < extraDoors; k++) {
+                    slots.add(new double[]{PsdCurveRun.KIND_DOOR, 0.0D, 2.0D, doorType, 0.0D});
+                    for (int g = 0; g < normalGap; g++) {
+                        slots.add(new double[]{PsdCurveRun.KIND_GLASS, 0.0D, 1.0D, glassType, 0.0D});
                     }
                 }
                 // A→B 写入：gapsFromB 下标 0 是 B 端第一段，倒序即 A→B。
                 for (int k = gapsFromB.size() - 1; k >= 0; k--) {
                     slots.add(new double[]{PsdCurveRun.KIND_DOOR, 0.0D, 2.0D, doorType, 0.0D});
-                    int gapCount = gapsFromB.get(k)[0];
-                    if (k == absorbIdx) {
-                        gapCount += remainder;
-                    }
+                    final int gapCount = gapsFromB.get(k)[0];
                     for (int g = 0; g < gapCount; g++) {
                         slots.add(new double[]{PsdCurveRun.KIND_GLASS, 0.0D, 1.0D, glassType,
                                 gapsFromB.get(k)[1] != 0 ? 1.0D : 0.0D});
                     }
                 }
                 slots.add(new double[]{PsdCurveRun.KIND_DOOR, 0.0D, 2.0D, doorType, 0.0D});
-                if (frontGlass) {
-                    for (int k = 0; k < endGlassCount; k++) {
-                        slots.add(new double[]{PsdCurveRun.KIND_GLASS, 0.0D, 1.0D, glassType, 0.0D});
-                    }
-                }
-                if (remainder > 0 && hasGaps && gapsFromB.isEmpty()) {
-                    // 只有一扇门（没有门间玻璃可并入）：余量并入已选端部插入玻璃，墙面仍铺到终点（同 B 端）
-                    if (frontGlass) {
-                        for (int k = 0; k < remainder; k++) {
-                            slots.add(new double[]{PsdCurveRun.KIND_GLASS, 0.0D, 1.0D, glassType, 0.0D});
-                        }
-                    } else if (backGlass) {
-                        int insertAt = 0;
-                        while (insertAt < slots.size() && (int) slots.get(insertAt)[0] == PsdCurveRun.KIND_GLASS) {
-                            insertAt++;
-                        }
-                        for (int k = 0; k < remainder; k++) {
-                            slots.add(insertAt, new double[]{PsdCurveRun.KIND_GLASS, 0.0D, 1.0D, glassType, 0.0D});
-                        }
-                    }
+                for (int k = 0; k < frontEndGlass; k++) {
+                    slots.add(new double[]{PsdCurveRun.KIND_GLASS, 0.0D, 1.0D, glassType, 0.0D});
                 }
             }
         } else if (doorType != PsdCurvePreset.TYPE_NONE) {
@@ -333,6 +325,8 @@ public final class PsdCurveLayout {
             if (slot.length > 4 && slot[4] > 0.5D) {
                 module.special = true;
             }
+            module.x += module.tx * longitudinal;
+            module.z += module.tz * longitudinal;
             result.modules.add(module);
         }
 
@@ -369,6 +363,8 @@ public final class PsdCurveLayout {
 
         // 4) 弯曲站台带：屏蔽门线外侧（站台侧，远离轨道）1 格宽，从 offset 往外铺到 offset+1。
         //    这样屏蔽门正好紧贴站台的轨道侧边缘，站台不会铺到轨道与屏蔽门之间的留空里。
+        //    站台方块可以选「无」：此时只铺门/玻璃/转角，不生成站台带与站台载体格。
+        if (preset.hasPlatform()) {
         final double lo = off;
         final double hi = off + 1.0D;
         final double centerLat = (lo + hi) * 0.5D;
@@ -398,26 +394,29 @@ public final class PsdCurveLayout {
                 if (i > 0) {
                     s += (float) Math.hypot(cur[0] - raw.get(i - 1)[0], cur[1] - raw.get(i - 1)[1]);
                 }
-                result.platformStrip.add(new PsdCurveRun.PlatformPoint(cur[0], (float) baseY, cur[1], dx / len, dz / len, s));
+                final PsdCurveRun.PlatformPoint point = new PsdCurveRun.PlatformPoint(
+                        cur[0], (float) baseY, cur[1], dx / len, dz / len, s);
+                point.x += point.tx * longitudinal;
+                point.z += point.tz * longitudinal;
+                result.platformStrip.add(point);
             }
-            // 【修订】站台带在尾端模块外缘所在的横截面处做空间裁切（不能用弧长直接比：
-            // 站台中心线在更外侧的曲线上，弧长和屏蔽门中心线不一致，曲线上会多切或少切一块）。
-            final double[] endPt = pointAt(cum, ox, oy, oz, endArc + ARC_PHASE);
-            clipStripByPlane(result.platformStrip, (float) endPt[0], (float) endPt[2],
-                    (float) endPt[3], (float) endPt[4]);
+            // 站台带两端先对齐到首 / 末门模块的外缘横截面，再按「深出站台」各向外延长 N 格。
+            // 以前只裁尾端，首端从轨道采样起点开始（比首模块外缘多出约半格），两端各延长 N 格后
+            // 实际看起来是 N+0.5 / N（设 4 时实测约 4.3 / 3.7）。统一裁齐后两端严格等于 N。
+            alignPlatformStripEnds(result.platformStrip, result.modules, preset.deepPlatform);
 
-            // 站台带碰撞载体格（平台底层 platformY 那一格）
+            // 站台带碰撞载体格（平台底层 platformY 那一格）：按最终（裁切 + 深出延长后的）站台带逐段取格
             final LinkedHashSet<Long> platCells = new LinkedHashSet<>();
-            for (int i = 0; i + 1 < raw.size(); i++) {
-                float[] a = raw.get(i);
-                float[] b = raw.get(i + 1);
-                int cminX = (int) Math.floor(Math.min(a[0], b[0]) - width * 0.5D - 1.0D);
-                int cmaxX = (int) Math.floor(Math.max(a[0], b[0]) + width * 0.5D + 1.0D);
-                int cminZ = (int) Math.floor(Math.min(a[1], b[1]) - width * 0.5D - 1.0D);
-                int cmaxZ = (int) Math.floor(Math.max(a[1], b[1]) + width * 0.5D + 1.0D);
+            for (int i = 0; i + 1 < result.platformStrip.size(); i++) {
+                PsdCurveRun.PlatformPoint a = result.platformStrip.get(i);
+                PsdCurveRun.PlatformPoint b = result.platformStrip.get(i + 1);
+                final int cminX = (int) Math.floor(Math.min(a.x, b.x) - width * 0.5D - 1.0D);
+                final int cmaxX = (int) Math.floor(Math.max(a.x, b.x) + width * 0.5D + 1.0D);
+                final int cminZ = (int) Math.floor(Math.min(a.z, b.z) - width * 0.5D - 1.0D);
+                final int cmaxZ = (int) Math.floor(Math.max(a.z, b.z) + width * 0.5D + 1.0D);
                 for (int bx = cminX; bx <= cmaxX; bx++) {
                     for (int bz = cminZ; bz <= cmaxZ; bz++) {
-                        long key = new BlockPos(bx, platformY, bz).asLong();
+                        long key = new BlockPos(bx, platformCellY, bz).asLong();
                         if (platCells.contains(key)) {
                             continue;
                         }
@@ -429,6 +428,7 @@ public final class PsdCurveLayout {
             }
             carrierSet.addAll(platCells);
         }
+        } // preset.hasPlatform()
         result.carriers.addAll(carrierSet);
         return result;
     }
@@ -540,6 +540,181 @@ public final class PsdCurveLayout {
             if (m.kind == PsdCurveRun.KIND_END) {
                 addCornerReturnCarriers(carrierSet, m, baseY, cornerStyle);
             }
+        }
+    }
+
+    /**
+     * 把弯曲站台带两端裁到首 / 末门模块的外缘横截面，再按 {@code deepPlatform} 各向外延长 N 格。
+     *
+     * <p>首模块外缘 = 中心 − 切向 × 半宽；末模块外缘 = 中心 + 切向 × 半宽。
+     * 两端必须在延长<b>之前</b>统一裁到模块外缘：首端原来从轨道采样起点起算，比首模块外缘多出约半格，
+     * 于是「深出站台」在两端各加 N 格后，看上去是一端 N+0.5、另一端 N（设 4 时实测约 4.3 / 3.7）。
+     *
+     * <p>旧存档迁移也复用它：先裁齐再重延长，结果与重新生成完全一致。
+     */
+    static void alignPlatformStripEnds(List<PsdCurveRun.PlatformPoint> strip,
+                                       List<PsdCurveRun.Module> modules, int deepPlatform) {
+        if (strip.size() < 2) {
+            return;
+        }
+        PsdCurveRun.Module first = null;
+        PsdCurveRun.Module last = null;
+        float headX = 0.0F, headZ = 0.0F, headTx = 0.0F, headTz = 0.0F;
+        float tailX = 0.0F, tailZ = 0.0F, tailTx = 0.0F, tailTz = 0.0F;
+        if (modules != null && !modules.isEmpty()) {
+            // 用「模块离站台带哪一段最近」定位首 / 末模块：
+            // modules 列表里起点尾端是后追加的（不是按弧长排序），不能直接取 get(0) / get(size-1)。
+            // 站台带本身严格按 A→B 排列，取最近点下标最小 / 最大的模块最稳（弯道、深出延长都不影响）。
+            first = endModule(strip, modules, true);
+            last = endModule(strip, modules, false);
+            if (first != null) {
+                headX = first.x - first.tx * (first.width * 0.5F);
+                headZ = first.z - first.tz * (first.width * 0.5F);
+                headTx = first.tx;
+                headTz = first.tz;
+                clipStripByPlaneStart(strip, headX, headZ, headTx, headTz);
+            }
+            if (last != null) {
+                tailX = last.x + last.tx * (last.width * 0.5F);
+                tailZ = last.z + last.tz * (last.width * 0.5F);
+                tailTx = last.tx;
+                tailTz = last.tz;
+                clipStripByPlane(strip, tailX, tailZ, tailTx, tailTz);
+            }
+        }
+        final int deep = PsdCurvePreset.clampDeepPlatform(deepPlatform);
+        if (deep > 0) {
+            extendPlatformStrip(strip, deep, first, last);
+            // 延长后再按「模块外缘 ± N 格」硬裁一次：不管延长前基点是否精确落在模块外缘，
+            // 两端最终都只会保留严格 N 格的深出站台，后端不会再残留多出的一小块。
+            if (first != null) {
+                clipStripByPlaneStart(strip, headX - headTx * deep, headZ - headTz * deep, headTx, headTz);
+            }
+            if (last != null) {
+                clipStripByPlane(strip, tailX + tailTx * deep, tailZ + tailTz * deep, tailTx, tailTz);
+            }
+        }
+    }
+
+    /**
+     * 找站台带首 / 末端的模块：对每个模块求离它最近的站台带点下标，
+     * {@code head=true} 取下标最小（A 端），{@code head=false} 取下标最大（B 端）。
+     */
+    private static PsdCurveRun.Module endModule(List<PsdCurveRun.PlatformPoint> strip,
+                                                List<PsdCurveRun.Module> modules, boolean head) {
+        PsdCurveRun.Module best = null;
+        int bestIndex = head ? Integer.MAX_VALUE : Integer.MIN_VALUE;
+        for (PsdCurveRun.Module m : modules) {
+            int nearest = 0;
+            double nearestDist = Double.MAX_VALUE;
+            for (int i = 0; i < strip.size(); i++) {
+                PsdCurveRun.PlatformPoint p = strip.get(i);
+                final double dx = p.x - m.x;
+                final double dz = p.z - m.z;
+                final double dist = dx * dx + dz * dz;
+                if (dist < nearestDist) {
+                    nearestDist = dist;
+                    nearest = i;
+                }
+            }
+            if (head ? nearest < bestIndex : nearest > bestIndex) {
+                bestIndex = nearest;
+                best = m;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 【1.45.1204】深出站台：把站台带在起点端与终点端各向外延长 {@code blocks} 格（直线沿端部切线）。
+     * 只延长站台带（渲染 / 碰撞 / 载体格都从 platformStrip 派生），不添加任何门/玻璃/吊板模块。
+     * 延长段按 0.5 格采样（与曲线段同密度），并用负/递增的 s 保证顶面贴图仍按格平铺。
+     */
+    private static void extendPlatformStrip(List<PsdCurveRun.PlatformPoint> strip, int blocks,
+                                            PsdCurveRun.Module headModule, PsdCurveRun.Module tailModule) {
+        if (strip.size() < 2 || blocks <= 0) {
+            return;
+        }
+        final int steps = blocks * 2;
+        final PsdCurveRun.PlatformPoint first = strip.get(0);
+        final PsdCurveRun.PlatformPoint second = strip.get(1);
+        final PsdCurveRun.PlatformPoint last = strip.get(strip.size() - 1);
+        final PsdCurveRun.PlatformPoint prev = strip.get(strip.size() - 2);
+        // 首 / 末模块存在时，严格沿模块切线（转角玻璃法线）向外延长，
+        // 不再用站台带首尾两点连线——弯道上那段弦和切线有夹角，会让 N 格被“吃掉”一截。
+        double sx, sz, sl;
+        if (headModule != null) {
+            sx = -headModule.tx; sz = -headModule.tz; sl = Math.hypot(sx, sz);
+        } else {
+            sx = first.x - second.x; sz = first.z - second.z; sl = Math.hypot(sx, sz);
+            if (sl < 1.0E-6D) {
+                sx = -first.tx; sz = -first.tz; sl = Math.hypot(sx, sz);
+            }
+        }
+        if (sl > 1.0E-9D) { sx /= sl; sz /= sl; }
+        double ex, ez, el;
+        if (tailModule != null) {
+            ex = tailModule.tx; ez = tailModule.tz; el = Math.hypot(ex, ez);
+        } else {
+            ex = last.x - prev.x; ez = last.z - prev.z; el = Math.hypot(ex, ez);
+            if (el < 1.0E-6D) {
+                ex = last.tx; ez = last.tz; el = Math.hypot(ex, ez);
+            }
+        }
+        if (el > 1.0E-9D) { ex /= el; ez /= el; }
+        final List<PsdCurveRun.PlatformPoint> head = new ArrayList<>(steps);
+        for (int k = steps; k >= 1; k--) {
+            float d = k * 0.5F;
+            head.add(new PsdCurveRun.PlatformPoint(
+                    (float) (first.x + sx * d), first.y, (float) (first.z + sz * d),
+                    first.tx, first.tz, first.s - d));
+        }
+        final List<PsdCurveRun.PlatformPoint> tail = new ArrayList<>(steps);
+        for (int k = 1; k <= steps; k++) {
+            float d = k * 0.5F;
+            tail.add(new PsdCurveRun.PlatformPoint(
+                    (float) (last.x + ex * d), last.y, (float) (last.z + ez * d),
+                    last.tx, last.tz, last.s + d));
+        }
+        strip.addAll(0, head);
+        strip.addAll(tail);
+    }
+
+    /**
+     * 与 {@link #clipStripByPlane} 对称：用首端模块外缘的横截面（过 (bx,bz)、法向 (tx,tz) 的平面）
+     * 裁切站台带中心线，只保留平面内侧（沿切线前进方向 d ≥ 0）的部分，并在交点处插值补点。
+     */
+    private static void clipStripByPlaneStart(List<PsdCurveRun.PlatformPoint> strip,
+                                              float bx, float bz, float tx, float tz) {
+        if (strip.size() < 2) {
+            return;
+        }
+        final List<PsdCurveRun.PlatformPoint> out = new ArrayList<>();
+        for (int i = 0; i < strip.size(); i++) {
+            PsdCurveRun.PlatformPoint p = strip.get(i);
+            final double d = (p.x - bx) * tx + (p.z - bz) * tz;
+            if (d >= -1.0E-4D) {
+                if (out.isEmpty() && i > 0) {
+                    PsdCurveRun.PlatformPoint prev = strip.get(i - 1);
+                    final double prevD = (prev.x - bx) * tx + (prev.z - bz) * tz;
+                    final double denom = prevD - d;
+                    final double t = denom > 1.0E-9D ? Math.max(0.0D, Math.min(1.0D, -prevD / denom)) : 0.0D;
+                    out.add(new PsdCurveRun.PlatformPoint(
+                            (float) (prev.x + (p.x - prev.x) * t),
+                            prev.y,
+                            (float) (prev.z + (p.z - prev.z) * t),
+                            p.tx, p.tz, prev.s + (p.s - prev.s) * (float) t));
+                }
+                out.add(p);
+                continue;
+            }
+            if (!out.isEmpty()) {
+                break;
+            }
+        }
+        if (out.size() >= 2) {
+            strip.clear();
+            strip.addAll(out);
         }
     }
 

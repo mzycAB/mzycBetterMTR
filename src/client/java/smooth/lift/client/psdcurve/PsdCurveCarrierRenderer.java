@@ -60,6 +60,8 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
     private static final ApgDoorLightModel MODEL_APG_LIGHT = new ApgDoorLightModel();
 
     private static final Map<String, TextureAtlasSprite[]> PLATFORM_SPRITES = new HashMap<>();
+    /** 【性能】贴图 ResourceLocation 只构造一次，避免每帧每个面片都新建（渲染热路径）。 */
+    private static final Map<String, ResourceLocation> TEXTURE_CACHE = new HashMap<>();
 
     public PsdCurveCarrierRenderer(BlockEntityRendererProvider.Context context) {
     }
@@ -719,7 +721,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
             float nearestLocalX = lx;
             float nearestWorldX = ex, nearestWorldZ = ez;
             PsdCurveRun.Module nearestModule = null;
-            double bestDist = 0.75D;
+            double bestDistSq = 0.75D * 0.75D;
             for (PsdCurveRun.Module d : run.modules) {
                 final boolean doorJoint = d.kind == PsdCurveRun.KIND_DOOR;
                 // 独立玻璃之间的补柱只用于全高 PSD 玻璃：APG 半高玻璃「不刷在一起」本身每格就是带框整幅贴图，
@@ -738,9 +740,9 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
                     final float wz = d.z + d.tz * (s * hw);
                     final float dx = wx - ex;
                     final float dz = wz - ez;
-                    final double dist = Math.hypot(dx, dz);
-                    if (dist <= bestDist) {
-                        bestDist = dist;
+                    final double distSq = (double) dx * dx + (double) dz * dz;
+                    if (distSq <= bestDistSq) {
+                        bestDistSq = distSq;
                         nearestLocalX = (wx - glass.x) * glass.tx + (wz - glass.z) * glass.tz;
                         nearestWorldX = wx;
                         nearestWorldZ = wz;
@@ -995,7 +997,9 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
             for (int s = -1; s <= 1; s += 2) {
                 final float nx = n.x + n.tx * s * nhw;
                 final float nz = n.z + n.tz * s * nhw;
-                if (Math.hypot(nx - ex, nz - ez) <= 0.75D) {
+                final float dx = nx - ex;
+                final float dz = nz - ez;
+                if ((double) dx * dx + (double) dz * dz <= 0.75D * 0.75D) {
                     return true;
                 }
             }
@@ -1097,12 +1101,15 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
         final ResourceLocation bt = tex("psd_glass_top_back_" + s);
 
         // 按 MTR psd_glass_end multipart 的真实组合还原（两种尾端都自动按外侧镜像）：
-        // 1) 靠空气一侧的「_air」玻璃面片宽 10px（0.625 格），整幅贴图（左竖框 + 底部踢脚）；
+        // 1) 靠空气一侧的玻璃面片：相邻门时占 8/16（0.5 格，含 2/16 灰色封边条后总共仍是 10/16），相邻玻璃时占 10/16；
+        //    整幅贴图（左竖框 + 底部踢脚）；
         // 2) 玻璃在端头的截面（psd_side_light 竖向灯带面）；
-        // 3) 靠相邻模块一侧：相邻门 -> 2px 玻璃细条（镜像边框）+ 红色警示段 + 底部白色踢脚片；
-        //                        相邻玻璃 -> MTR 的整幅半格玻璃面（镜像/正向）补齐整格。
-        final float airX0 = isStart ? -0.5F : -0.125F;
-        final float airX1 = isStart ? 0.125F : 0.5F;
+        // 3) 靠相邻模块一侧（8/16）：
+        //    - 相邻门：MTR _door_base = 2/16 灰色封边玻璃细条（正面 uv [0,0,2,16] 灰竖框、背面 [14,0,16,16] 黑框，
+        //      灰框贴着红色段一侧）+ 6/16 红色警示段 + 底部白色踢脚片；
+        //    - 相邻玻璃：MTR 的整幅半格玻璃面（镜像/正向）补齐整格。
+        final float airX0 = isStart ? -0.5F : (neighborDoor ? 0.0F : -0.125F);
+        final float airX1 = isStart ? (neighborDoor ? 0.0F : 0.125F) : 0.5F;
         wallPanel(ps, buffers, fb, bb, airX0, airX1, 0.0F, 1.0F,
                 0.0F, 1.0F, 0.0F, 1.0F, 0.0F, 1.0F, light);
         wallPanel(ps, buffers, ft, bt, airX0, airX1, 1.0F, 2.0F,
@@ -1117,7 +1124,23 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
         }
 
         if (neighborDoor) {
-            // 相邻门：端头模块沿线路方向剩余 6/16 用红色警示段补齐（站台侧红、轨道侧黑，与 MTR _door 段一致）
+            // 【修订】MTR psd_glass_end_*_door_base 的 "Glass section"：2/16 宽灰色封边玻璃细条，
+            // 正面取 psd_glass_bottom/top 左缘 [0,0,2,16]（灰竖框），背面取 back 右缘 [14,0,16,16]（黑框），
+            // 灰框始终贴在靠红色警示段一侧；之前把 10/16 整段当一块玻璃画，漏掉了这条灰色封边。
+            final float gs0 = isStart ? 0.0F : -0.125F;
+            final float gs1 = isStart ? 0.125F : 0.0F;
+            if (isStart) {
+                wallPanel(ps, buffers, fb, bb, gs0, gs1, 0.0F, 1.0F,
+                        2.0F / 16.0F, 0.0F, 1.0F, 14.0F / 16.0F, 0.0F, 1.0F, light);
+                wallPanel(ps, buffers, ft, bt, gs0, gs1, 1.0F, 2.0F,
+                        2.0F / 16.0F, 0.0F, 1.0F, 14.0F / 16.0F, 0.0F, 1.0F, light);
+            } else {
+                wallPanel(ps, buffers, fb, bb, gs0, gs1, 0.0F, 1.0F,
+                        0.0F, 2.0F / 16.0F, 14.0F / 16.0F, 1.0F, 0.0F, 1.0F, light);
+                wallPanel(ps, buffers, ft, bt, gs0, gs1, 1.0F, 2.0F,
+                        0.0F, 2.0F / 16.0F, 14.0F / 16.0F, 1.0F, 0.0F, 1.0F, light);
+            }
+            // 相邻门：剩余 6/16 用红色警示段补齐（站台侧红、轨道侧黑，与 MTR _door 段一致）
             final ResourceLocation redT = tex("psd_red_top");
             final ResourceLocation black = tex("black");
             final float rx0 = isStart ? 0.125F : -0.5F;
@@ -1159,7 +1182,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
     /**
      * 尾端转角插入站台内部的玻璃面（按 MTR psd_glass_end 旋转 90° 的样式）：
      * 位于端头横截面（x = ±0.5），从屏蔽门线（局部 z=0）沿站台方向（+Z）延伸到站台外缘（z=+1）。
-     * - 相邻门：靠转角 6/16 为红色警示段（红/黑两格），其余 10/16 为完整玻璃面（外缘黑框+底部踢脚）；
+     * - 相邻门：靠转角 6/16 红色警示段 + 2/16 灰色封边玻璃细条（MTR _door_base 的 Glass section）+ 其余 8/16 完整玻璃面；
      * - 相邻玻璃：靠转角为 psd_side_light 竖向转角柱（1/8 格），其余为完整玻璃面。
      */
     private static void drawCornerReturn(PoseStack ps, MultiBufferSource buffers, String s,
@@ -1189,8 +1212,23 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
                 yFace(ps, buffers, redT, x0, false, 0.0F, 1.0F, gStart, gStart + redW, 0.0F, 6.0F / 16.0F, 0.0F, 1.0F, light);
                 yFace(ps, buffers, redT, x0, false, 1.0F, 2.0F, gStart, gStart + redW, 0.0F, 6.0F / 16.0F, 0.0F, 1.0F, light);
             }
-            // 剩余 10/16 完整玻璃面（外缘黑框在 z=1，底部踢脚随贴图）
-            final float gz0 = gStart + redW;
+            // 【修订】MTR _door_base 的 2/16 灰色封边玻璃细条：贴在红色段外侧（z=6/16..8/16）。
+            // 正面 fb/ft 取 [0,2/16]（灰竖框靠红色段一侧），背面 bb/bt 取 [14/16,1]（黑框同样靠红色段一侧）。
+            final float trimZ0 = gStart + redW;
+            final float trimZ1 = trimZ0 + 2.0F / 16.0F;
+            if (isStart) {
+                yFace(ps, buffers, fb, x0, false, 0.0F, 1.0F, trimZ0, trimZ1, 0.0F, 2.0F / 16.0F, 0.0F, 1.0F, light);
+                yFace(ps, buffers, ft, x0, false, 1.0F, 2.0F, trimZ0, trimZ1, 0.0F, 2.0F / 16.0F, 0.0F, 1.0F, light);
+                yFace(ps, buffers, bb, x1, true, 0.0F, 1.0F, trimZ0, trimZ1, 1.0F, 14.0F / 16.0F, 0.0F, 1.0F, light);
+                yFace(ps, buffers, bt, x1, true, 1.0F, 2.0F, trimZ0, trimZ1, 1.0F, 14.0F / 16.0F, 0.0F, 1.0F, light);
+            } else {
+                yFace(ps, buffers, fb, x1, true, 0.0F, 1.0F, trimZ0, trimZ1, 0.0F, 2.0F / 16.0F, 0.0F, 1.0F, light);
+                yFace(ps, buffers, ft, x1, true, 1.0F, 2.0F, trimZ0, trimZ1, 0.0F, 2.0F / 16.0F, 0.0F, 1.0F, light);
+                yFace(ps, buffers, bb, x0, false, 0.0F, 1.0F, trimZ0, trimZ1, 1.0F, 14.0F / 16.0F, 0.0F, 1.0F, light);
+                yFace(ps, buffers, bt, x0, false, 1.0F, 2.0F, trimZ0, trimZ1, 1.0F, 14.0F / 16.0F, 0.0F, 1.0F, light);
+            }
+            // 剩余 8/16 完整玻璃面（外缘黑框在 z=1，底部踢脚随贴图）
+            final float gz0 = trimZ1;
             if (isStart) {
                 yFace(ps, buffers, fb, x0, false, 0.0F, 1.0F, gz0, z1, 1.0F, 0.0F, 0.0F, 1.0F, light);
                 yFace(ps, buffers, ft, x0, false, 1.0F, 2.0F, gz0, z1, 1.0F, 0.0F, 0.0F, 1.0F, light);
@@ -1575,7 +1613,13 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
     // ------------------------------------------------------------------
 
     private static ResourceLocation tex(String name) {
-        return new ResourceLocation("mtr", "textures/block/" + name + ".png");
+        ResourceLocation cached = TEXTURE_CACHE.get(name);
+        if (cached != null) {
+            return cached;
+        }
+        ResourceLocation rl = new ResourceLocation("mtr", "textures/block/" + name + ".png");
+        TEXTURE_CACHE.put(name, rl);
+        return rl;
     }
 
     /**
@@ -1661,9 +1705,11 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
         final float oz = bp.getZ();
         final float height = (float) run.preset.platformTopHeight(); // *_slab=下半砖 0.5；其余整格=1
         // 旧存档尾端模块被渲染贴回去后，站台带尾部多出来的那一小截不再画
+        // 【1.45.1204】深出站台在尾部追加了 deepPlatform 格（s 同步 +deepPlatform），裁剪参考线要扣掉这段
         final float endGap = farEndGap(run);
+        final float deepTail = Math.max(0, PsdCurvePreset.clampDeepPlatform(run.preset.deepPlatform));
         final float clipS = (endGap > 0.05F && !run.platformStrip.isEmpty())
-                ? run.platformStrip.get(run.platformStrip.size() - 1).s - endGap + 0.02F : -1.0F;
+                ? run.platformStrip.get(run.platformStrip.size() - 1).s - deepTail - endGap + 0.02F : -1.0F;
 
         for (int si : be.platformSegs) {
             if (si < 0 || si + 1 >= run.platformStrip.size()) {

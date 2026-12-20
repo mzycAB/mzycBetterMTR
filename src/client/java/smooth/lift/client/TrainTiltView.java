@@ -97,10 +97,6 @@ import java.util.Properties;
  *           [SmoothLift/TiltView] 骑乘注入点已命中（首帧 列车pitch=…°）
  *   ③ 生效：[SmoothLift/TiltView] 相机随列车横滚注入点已命中（首帧 roll=…°）
  *           [SmoothLift/TiltView] 玩家模型倾斜注入点已命中（首帧 列车pitch=…°）
- *   ④ 心跳：[SmoothLift/TiltView] 骑乘中｜开关=开｜列车pitch=…°｜窗口横滚=…°｜骑乘帧=…
- *      ★ 【五改】「窗口横滚」应当**跟着列车pitch走**（列车一上坡就非零）；
- *        pitch 非 0 而「窗口横滚」恒 0 ⇒ 门闩没开（没在骑 / 采到的俯仰角是别的线程写的）或注入点漏了。
- *        pitch 恒 0.00° ⇒ 车体本身没俯仰（这段轨道是平的）。看「开关=」排除用户关了功能。
  * </pre>
  * 另有 {@code /mtrqx}（无参数）直接在游戏里打印 {@link #diagnostics()}，不必翻日志。
  */
@@ -150,7 +146,7 @@ public final class TrainTiltView {
      */
     private static volatile boolean rideActive;
 
-    /** 渲染侧每帧算出来的窗口横滚角（度）—— 只用于心跳/诊断，让「有没有真的转」一眼可见。 */
+    /** 渲染侧每帧算出来的窗口横滚角（度）—— 只用于 /mtrqx 诊断，让「有没有真的转」一眼可见。 */
     private static volatile double lastRollDegrees;
 
     // ---------------------------------------------------------------- 消费端（主线程读写）
@@ -175,19 +171,14 @@ public final class TrainTiltView {
     private static boolean noStampLogged;
     private static boolean staleStampLogged;
     private static boolean threadMismatchLogged;
-    /** 诊断用：骑乘心跳的计数器（每 {@link #HEARTBEAT_TICKS} 个 tick 打一行）。 */
-    private static int heartbeatTicks;
     /** 诊断用：模型倾斜真正生效过（非零角）只报一次。 */
     private static volatile boolean modelTiltLogged;
     /** 诊断用：相机横滚真正生效过（非零角）只报一次。 */
     private static volatile boolean cameraRollLogged;
     /** 诊断用：相机位置真的被车体带着偏移过（刚性跟随）只报一次。 */
     private static volatile boolean cameraCarryLogged;
-    /** 最近一帧相机位置被搬动的距离（米）—— 只用于心跳/诊断。 */
+    /** 最近一帧相机位置被搬动的距离（米）—— 只用于 /mtrqx 诊断。 */
     private static volatile double lastCarryMeters;
-
-    /** 骑乘心跳间隔（tick）。20 tick = 1 秒 —— 一眼看出「在骑但没转」，又不会刷屏。 */
-    private static final int HEARTBEAT_TICKS = 20;
 
     /** 诊断串里用来固定小数位的格式化（中文环境下 {@code String.format} 默认也会用 '.'，但显式写死更稳）。 */
     private static String fmt(double value) {
@@ -415,7 +406,7 @@ public final class TrainTiltView {
      *
      * <p>★ 与「模型倾斜」分开：模型那一路管脚底贴合地板，「整个画面转进列车坐标系」靠这一路。
      * 两条都命中 = 「画面 + 模型一起随列车倾斜」成立。
-     * <p>★【五改】这里记的角度 = <b>列车倾斜角</b>本人（与视线方向无关）⇒ 心跳里
+     * <p>★【五改】这里记的角度 = <b>列车倾斜角</b>本人（与视线方向无关）⇒ /mtrqx 里
      * 「窗口横滚」应当跟着「列车pitch」一起非零，是「到底转没转」最直接的判据。
      */
     public static void noteCameraRoll(double rollDegrees) {
@@ -452,7 +443,7 @@ public final class TrainTiltView {
      * 每客户端 tick 调一次（{@code ClientTickEvents.END_CLIENT_TICK}）。
      *
      * <p>★ 本方法<b>不再碰玩家视角的任何一个字节</b>：只负责 ① 认下车（清 {@link #rideActive}）、
-     * ② 统计骑乘帧/下车间隔、③ 打诊断心跳。真正的「转画面」全在渲染线程那两条 mixin 里。
+     * ② 统计骑乘帧/下车间隔。真正的「转画面」全在渲染线程那两条 mixin 里。
      *
      * @param minecraft 客户端实例（由事件回调传入；只用来判「在不在世界里」）
      */
@@ -485,21 +476,6 @@ public final class TrainTiltView {
         } else if (rideGapTicks < RIDE_GAP_TICKS) {
             rideGapTicks++;
         }
-
-        // ③ 诊断心跳：骑乘中每秒一行（下车立刻停）—— 把「在骑但没转」一步摊开。
-        if (rideGapTicks == 0) {
-            if (++heartbeatTicks >= HEARTBEAT_TICKS) {
-                heartbeatTicks = 0;
-                LOGGER.info("[SmoothLift/TiltView] 骑乘中｜开关={}｜列车pitch={}｜窗口横滚={}°｜相机位移={} m｜骑乘帧={}",
-                        enabled ? "开" : "关",
-                        Double.isNaN(ridePitch) ? "未采到" : fmt(Math.toDegrees(ridePitch)) + "°",
-                        fmt(lastRollDegrees),
-                        fmt(lastCarryMeters),
-                        rideSeq);
-            }
-        } else {
-            heartbeatTicks = 0;
-        }
     }
 
     /** 退出世界时复位：上一段骑乘的基线与帧号都不再可比（换存档后是另一辆车）。 */
@@ -527,6 +503,5 @@ public final class TrainTiltView {
         cameraRollLogged = false;
         cameraCarryLogged = false;
         lastCarryMeters = 0.0;
-        heartbeatTicks = 0;
     }
 }

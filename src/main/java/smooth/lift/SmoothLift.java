@@ -6229,7 +6229,29 @@ public class SmoothLift implements ModInitializer {
                                         .executes(SmoothLift::dtPictureDeleteOne))));
     }
 
+    /** /wqpbm clear：先让执行者客户端弹确认窗，确认后再发包删除当前维度全部弯曲屏蔽门。 */
+    private static int wqpbmClear(CommandContext<CommandSourceStack> context) {
+        try {
+            final ServerPlayer player = context.getSource().getPlayerOrException();
+            final String dimension = player.serverLevel().dimension().location().toString();
+            final FriendlyByteBuf buf = PacketByteBufs.create();
+            buf.writeUtf(dimension);
+            ServerPlayNetworking.send(player, smooth.lift.psdcurve.PsdCurveNet.OPEN_CLEAR_CONFIRM_CHANNEL, buf);
+            context.getSource().sendSuccess(() -> Component.literal("请在弹窗中确认删除"), false);
+            return 1;
+        } catch (Throwable t) {
+            context.getSource().sendFailure(Component.literal("该指令只能由玩家执行"));
+            return 0;
+        }
+    }
+
     static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
+        // /wqpbm clear：删除执行者所在维度的全部弯曲屏蔽门（仅 OP；先弹确认窗，确认后才删）。
+        dispatcher.register(Commands.literal("wqpbm")
+            .requires(source -> source.hasPermission(2))
+            .then(Commands.literal("clear").executes(SmoothLift::wqpbmClear))
+        );
+
         // /futispeed：全局扶梯运行速度（只作用于「全局扶梯」＝没被石斧改过、或改完仍与全局一致的）
         //   （无参数）   -> 显示当前扶梯速度（站在扶梯上就显示那一条，否则显示全局默认）
         //   X           -> 全局运行速度 = X

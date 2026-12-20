@@ -1,6 +1,10 @@
 package smooth.lift.client.psdcurve;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.resources.ResourceLocation;
 import org.mtr.mod.InitClient;
@@ -37,7 +41,30 @@ public final class PsdRouteMap {
         }
     }
 
-    /** 找这条弯曲屏蔽门附近的 MTR 站台 ID（缓存 5 秒）。 */
+    /** 查询单个位置附近（radius 格内）最近的 MTR 站台；找不到返回 -1。 */
+    private static long findPlatformAt(float x, float y, float z, int radius) {
+        long found = -1L;
+        try {
+            final long[] holder = new long[]{-1L};
+            final org.mtr.mapping.holder.BlockPos bp = new org.mtr.mapping.holder.BlockPos(
+                    (int) Math.floor(x), (int) Math.floor(y - 1.0E-4F), (int) Math.floor(z));
+            InitClient.findClosePlatform(bp, radius, p -> holder[0] = p.getId());
+            found = holder[0];
+        } catch (Throwable ignored) {
+        }
+        return found;
+    }
+
+    /**
+     * 【修订】整条弯曲屏蔽门只认一个站台 ID（吊板内容全串同一身份），但不能拿「最先渲染的那一格」的查询结果缓存整串：
+     * 原先 {@code platformIdFor(run,x,y,z)} 只按 run.id 缓存 5 秒，哪个方块实体先渲染（随玩家站位/相机距离变化）
+     * 就用它那一点的坐标查站台；而一条弯曲屏蔽门/弯曲站台沿曲线延伸，直线站台数据（MTR 站台是两点直线）在弯道中段
+     * 或伸出站台的部分可能超出 5 格，或者恰好先查到相邻站台。结果同一条门串有时整条吊板内容空白、站在另一端又正常。
+     *
+     * <p>现在解析时沿整串模块从中间向两端取样：都在 5 格内找最近站台并投票，取票数最多的站台
+     * （同票保留更靠中段的候选）；若曲线整段都离直线站台超过 5 格，再用中段大半径兜底取最近站台。
+     * 解析结果仍按 run.id 缓存 5 秒，但所有模块共用这一份投票结果，不再受渲染顺序/玩家站位影响。</p>
+     */
     public static long platformIdFor(PsdCurveRun run, float x, float y, float z) {
         final long now = System.currentTimeMillis();
         synchronized (PLATFORM_CACHE) {
@@ -46,27 +73,55 @@ public final class PsdRouteMap {
                 return e.platformId;
             }
         }
-        long found = -1L;
-        try {
-            final long[] holder = new long[]{-1L};
-            final org.mtr.mapping.holder.BlockPos bp = new org.mtr.mapping.holder.BlockPos(
-                    (int) Math.floor(x), (int) Math.floor(y - 1.0E-4F), (int) Math.floor(z));
-            InitClient.findClosePlatform(bp, 5, p -> holder[0] = p.getId());
-            found = holder[0];
-        } catch (Throwable ignored) {
-        }
+        final long found = resolvePlatformId(run, x, y, z);
         synchronized (PLATFORM_CACHE) {
             PLATFORM_CACHE.put(run.id, new Entry(found, now + 5000L));
         }
         return found;
     }
 
-    /**
-     * 取 MTR 动态线路图贴图（scale 与板面宽高比对应）。
-     * transparentWhite=false → 白底不透明（APG 半高信息板同 RenderAPGGlass）；true → 透明底（PSD 吊板，叠在 psd_top 上）。
-     */
-    public static ResourceLocation routeMapTexture(long platformId, float scale, boolean transparentWhite) {
-        return routeMapTexture(platformId, scale, transparentWhite, false);
+    private static long resolvePlatformId(PsdCurveRun run, float fallbackX, float fallbackY, float fallbackZ) {
+        final List<PsdCurveRun.Module> modules = run == null ? null : run.modules;
+        if (modules == null || modules.isEmpty()) {
+            return findPlatformAt(fallbackX, fallbackY, fallbackZ, 5);
+        }
+        final int n = modules.size();
+        // 取样最多 25 个模块（等距），按离中段距离从近到远排序，保证同票优先中段
+        final List<Integer> indices = new ArrayList<>();
+        final int samples = Math.min(25, n);
+        if (samples == n) {
+            for (int i = 0; i < n; i++) {
+                indices.add(i);
+            }
+        } else {
+            for (int i = 0; i < samples; i++) {
+                indices.add((int) Math.round(i * (n - 1) / (double) (samples - 1)));
+            }
+        }
+        final double center = (n - 1) * 0.5D;
+        indices.sort(Comparator.comparingDouble(i -> Math.abs(i - center)));
+        final Map<Long, Integer> votes = new LinkedHashMap<>();
+        for (int idx : indices) {
+            final PsdCurveRun.Module m = modules.get(idx);
+            final long id = findPlatformAt(m.x, m.y, m.z, 5);
+            if (id >= 0L) {
+                votes.merge(id, 1, Integer::sum);
+            }
+        }
+        long best = -1L;
+        int bestVotes = 0;
+        for (Map.Entry<Long, Integer> e : votes.entrySet()) {
+            if (e.getValue() > bestVotes) {
+                bestVotes = e.getValue();
+                best = e.getKey();
+            }
+        }
+        if (best >= 0L) {
+            return best;
+        }
+        // 曲线偏离直线站台数据 >5 格（整串都在 5 格判定外）：中段大半径取最近站台兜底
+        final PsdCurveRun.Module mid = modules.get((n - 1) / 2);
+        return findPlatformAt(mid.x, mid.y, mid.z, 64);
     }
 
     /**
@@ -109,14 +164,6 @@ public final class PsdRouteMap {
         } catch (Throwable ignored) {
             return null;
         }
-    }
-
-    /**
-     * 取 MTR 原生屏蔽门吊板「方向箭头 / 往XX站」动态贴图（参数同 RenderRouteBase ARROW 分支）。
-     * transparentWhite=true → 透明底（PSD 吊板）；false → 白底不透明（APG 半高信息板，最后一个颜色参数传 0）。
-     */
-    public static ResourceLocation directionArrowTexture(long platformId, float scale, boolean transparentWhite) {
-        return directionArrowTexture(platformId, scale, transparentWhite, false, false);
     }
 
     /**

@@ -266,6 +266,21 @@ public class SmoothLiftClient implements ClientModInitializer {
             return InteractionResult.FAIL;
         });
 
+        // 【修订】曲线屏蔽门删除器右键弯曲屏蔽门：弹出与 MTR 仪表板「删除线路」同款的确认弹窗（是/否），
+        //   点击「是」才发 DELETE_RUN 包删除整串；点「否」/Esc 取消。右键宿主轨道节点仍走旧的选两点删除流程。
+        UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+            if (!world.isClientSide() || hand != InteractionHand.MAIN_HAND) {
+                return InteractionResult.PASS;
+            }
+            if (!smooth.lift.psdcurve.PsdCurveItems.isDeleter(player.getMainHandItem())) {
+                return InteractionResult.PASS;
+            }
+            final BlockPos pos = hitResult.getBlockPos();
+            if (ClientPsdCurve.openDeleteConfirm(world, pos, hitResult.getLocation())) {
+                return InteractionResult.FAIL;
+            }
+            return InteractionResult.PASS;
+        });
         // 【修订】MTR 刷子 / 原版剪刀右键弯曲屏蔽门：必须直接识别这两件物品（不是石斧）。
         //   刷子：循环线路图 / 方向牌方向；剪刀：高屏蔽门 ↔ MTR PERSISTENT 吊板形态。
         UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {

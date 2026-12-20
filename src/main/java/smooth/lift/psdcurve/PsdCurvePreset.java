@@ -45,6 +45,10 @@ public final class PsdCurvePreset {
     public double frontOffset = 0.0D;
     /** 后偏移（第一次点击的节点 A / 车尾端）：负=向内收，正=向外伸（超出 A 节点）。 */
     public double backOffset = 0.0D;
+    /** 上下偏移（格）：正=向上，负=向下；整串弯曲屏蔽门与站台一起移动。 */
+    public double verticalOffset = 0.0D;
+    /** 左右偏移（格）：正=向前端(B)偏移，负=向后端(A)偏移；整串弯曲屏蔽门与站台一起沿线路移动。 */
+    public double longitudinalOffset = 0.0D;
     /** 【修订】相邻幕墙玻璃是否「刷在一起」：true=连续幕墙（中间片只取中段贴图，无缝）；false=每格独立玻璃。 */
     public boolean glassJoined = true;
     /** 【修订】特殊间隔格的吊板是否显示线路图。 */
@@ -68,6 +72,27 @@ public final class PsdCurvePreset {
     public int beamContent = BEAM_ALL;
     /** 轨道中心外移格数（固定 2，可调）。 */
     public double offset = 2.0D;
+    /**
+     * 【1.45.1204】深出站台：转角屏蔽玻璃向外再伸出的单独站台方块格数（只铺站台、不带屏蔽门）。
+     * 首次加模组默认 0；填 2 即两端转角玻璃外侧各多出 2 格单独站台。
+     */
+    public int deepPlatform = 0;
+
+    public static final int MAX_DEEP_PLATFORM = 32;
+
+    public static int clampDeepPlatform(int v) {
+        return Math.max(0, Math.min(MAX_DEEP_PLATFORM, v));
+    }
+
+    /** 上下 / 左右偏移的合法范围（格）。 */
+    public static double clampOffset(double v) {
+        return Math.max(-64.0D, Math.min(64.0D, v));
+    }
+
+    /** 是否要铺弯曲站台带；站台方块选「无」时为空串。 */
+    public boolean hasPlatform() {
+        return platformBlock != null && !platformBlock.isBlank();
+    }
 
     /** 站台台阶（*_slab）是下半砖：顶面比整格站台低 0.5 格，门串整体随之下移。 */
     public boolean isSlabPlatform() {
@@ -91,11 +116,14 @@ public final class PsdCurvePreset {
         p.glassSpecialGap = glassSpecialGap;
         p.frontOffset = frontOffset;
         p.backOffset = backOffset;
+        p.verticalOffset = verticalOffset;
+        p.longitudinalOffset = longitudinalOffset;
         p.glassJoined = glassJoined;
         p.specialGlassRouteMap = specialGlassRouteMap;
         p.glassPlacement = glassPlacement;
         p.beamContent = beamContent;
         p.offset = offset;
+        p.deepPlatform = deepPlatform;
         return p;
     }
 
@@ -111,11 +139,14 @@ public final class PsdCurvePreset {
         tag.putInt("GlassSpecialGap", glassSpecialGap);
         tag.putDouble("FrontOffset", frontOffset);
         tag.putDouble("BackOffset", backOffset);
+        tag.putDouble("VerticalOffset", verticalOffset);
+        tag.putDouble("LongitudinalOffset", longitudinalOffset);
         tag.putBoolean("GlassJoined", glassJoined);
         tag.putBoolean("SpecialGlassRouteMap", specialGlassRouteMap);
         tag.putInt("GlassPlacement", clampPlacement(glassPlacement));
         tag.putInt("BeamContent", clampBeamContent(beamContent));
         tag.putDouble("Offset", offset);
+        tag.putInt("DeepPlatform", clampDeepPlatform(deepPlatform));
         return tag;
     }
 
@@ -145,12 +176,15 @@ public final class PsdCurvePreset {
         double bo = tag.getDouble("BackOffset");
         p.frontOffset = fo >= -64.0D && fo <= 64.0D ? fo : 0.0D;
         p.backOffset = bo >= -64.0D && bo <= 64.0D ? bo : 0.0D;
+        p.verticalOffset = clampOffset(tag.getDouble("VerticalOffset"));
+        p.longitudinalOffset = clampOffset(tag.getDouble("LongitudinalOffset"));
         p.glassJoined = !tag.contains("GlassJoined") || tag.getBoolean("GlassJoined");
         p.specialGlassRouteMap = !tag.contains("SpecialGlassRouteMap") || tag.getBoolean("SpecialGlassRouteMap");
         p.glassPlacement = clampPlacement(tag.getInt("GlassPlacement"));
         p.beamContent = clampBeamContent(tag.getInt("BeamContent"));
         double off = tag.getDouble("Offset");
         p.offset = off > 0.5D && off < 16.0D ? off : 2.0D;
+        p.deepPlatform = tag.contains("DeepPlatform") ? clampDeepPlatform(tag.getInt("DeepPlatform")) : 0;
         return p;
     }
 

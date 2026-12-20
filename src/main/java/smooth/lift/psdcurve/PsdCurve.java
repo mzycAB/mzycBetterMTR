@@ -9,7 +9,6 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -31,6 +30,8 @@ public final class PsdCurve {
 
     private static final Map<UUID, BlockPos> CREATOR_START = new HashMap<>();
     private static final Map<UUID, BlockPos> DELETER_START = new HashMap<>();
+    /** v13 旧门串自动按当前排布算法重建时，防止同一条门串重复发起查询。 */
+    private static final java.util.Set<Long> AUTO_REBUILDING = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private PsdCurve() {
     }
@@ -60,6 +61,10 @@ public final class PsdCurve {
             return;
         }
         BlockPos clicked = ctx.getClickedPos();
+        // 【修订】删除器右键曲线屏蔽门由客户端确认弹窗 + DELETE_RUN_CHANNEL 处理，服务端这里静默忽略载体格上的物品点击。
+        if (!creator && PsdCurveCarrierBlock.isCarrier(serverLevel.getBlockState(clicked))) {
+            return;
+        }
         if (!PsdCurveMtr.isRailNode(serverLevel.getBlockState(clicked))) {
             player.displayClientMessage(Component.literal("请点击 MTR 轨道节点"), true);
             return;
@@ -68,7 +73,7 @@ public final class PsdCurve {
         BlockPos first = starts.get(player.getUUID());
         if (first == null) {
             starts.put(player.getUUID(), clicked.immutable());
-            player.displayClientMessage(Component.literal("已选择节点A（后端），请点击节点B（前端/车头）"), true);
+            player.displayClientMessage(Component.literal("已选择节点A（后端），请点击节点B（前端）"), true);
             return;
         }
         starts.remove(player.getUUID());
@@ -108,10 +113,13 @@ public final class PsdCurve {
             player.displayClientMessage(Component.literal("预设里门、玻璃、尾端都为空，无法生成"), true);
             return;
         }
-        Block platformBlock = resolveBlock(preset.platformBlock);
-        if (platformBlock == null) {
-            player.displayClientMessage(Component.literal("站台方块类型无效：" + preset.platformBlock), true);
-            return;
+        // 站台方块选「无」时不校验、不铺站台；只铺门/玻璃/转角
+        if (preset.hasPlatform()) {
+            Block platformBlock = resolveBlock(preset.platformBlock);
+            if (platformBlock == null) {
+                player.displayClientMessage(Component.literal("站台方块类型无效：" + preset.platformBlock), true);
+                return;
+            }
         }
         List<PsdCurveLayout.Sample> samples = (List<PsdCurveLayout.Sample>) PsdCurveLayout.applyEndOffsets(
                 handle.sampleFrom(start), preset.frontOffset, preset.backOffset);
@@ -139,6 +147,8 @@ public final class PsdCurve {
         run.nodeB = nodeB;
         run.side = side;
         run.preset = preset;
+        // 布局已按 v11 规则生成（站台带两端先裁到模块外缘，再按 deepPlatform 延长）
+        run.version = 12;
         run.modules.addAll(layout.modules);
 
         // 【1.43.1204 修订】站台不再放实体方块：站台带数据随门串保存，由客户端渲染成弯曲站台
@@ -334,6 +344,7 @@ public final class PsdCurve {
             run.platformStrip.clear();
             run.platformStrip.addAll(layout.platformStrip);
             run.platformWidth = layout.platformWidth;
+            run.version = 15;
             run.platform.clear();
             // 3) 补齐 / 重列载体方块（已有同款载体的格子直接复用）
             run.carriers.clear();
@@ -400,8 +411,62 @@ public final class PsdCurve {
         data.runs.remove(run);
     }
 
-    /** 每秒检查一次：端点的轨道节点没了（轨道被拆）就把对应屏蔽门一起拆掉。 */
-    private static void serverTick(MinecraftServer server) {
+    /**
+     * /wqpbm clear：删除执行者所在维度的全部弯曲屏蔽门（方块 + 数据 + 客户端同步）。
+     * 客户端确认弹窗点「是」后才会调用；这里再校验一次 OP 权限和维度，防止伪造包。
+     */
+    public static void clearDimension(MinecraftServer server, ServerPlayer player, String dimension) {
+        if (server == null || player == null || dimension == null) {
+            return;
+        }
+        if (!player.hasPermissions(2)) {
+            player.displayClientMessage(Component.literal("只有 OP 才能删除弯曲屏蔽门"), false);
+            return;
+        }
+        if (!player.serverLevel().dimension().location().toString().equals(dimension)) {
+            return;
+        }
+        try {
+            PsdCurveData data = PsdCurveData.get(server);
+            int count = 0;
+            for (PsdCurveRun run : new ArrayList<>(data.runs)) {
+                if (dimension.equals(run.dimension)) {
+                    deleteRun(server, data, run);
+                    count++;
+                }
+            }
+            if (count > 0) {
+                data.setDirty();
+                PsdCurveShapes.invalidate();
+                PsdCurveNet.broadcast(server);
+            }
+            player.displayClientMessage(Component.literal("已删除当前维度 " + count + " 条弯曲屏蔽门"), false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 【修订】删除器右键曲线屏蔽门 → 确认弹窗点「是」：按 runId 删除整串曲线屏蔽门（载体方块 + 数据 + 客户端同步）。
+     */
+    public static void deleteRunById(MinecraftServer server, ServerPlayer player, long runId) {
+        if (server == null) {
+            return;
+        }
+        try {
+            PsdCurveData data = PsdCurveData.get(server);
+            PsdCurveRun run = data.findById(runId);
+            if (run == null) {
+                return;
+            }
+            deleteRun(server, data, run);
+            data.setDirty();
+            PsdCurveShapes.invalidate();
+            PsdCurveNet.broadcast(server);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 每秒检查一次旧数据版本迁移（不再因宿主轨道节点被拆而自动删除曲线屏蔽门）。 */    private static void serverTick(MinecraftServer server) {
         if (server == null || server.getTickCount() % 20 != 0) {
             return;
         }
@@ -417,8 +482,9 @@ public final class PsdCurve {
                 if (lvl == null) {
                     continue;
                 }
-                if (run.platformStrip.isEmpty()) {
-                    // 旧版（没有弯曲站台带数据）的门串：直接清掉，等玩家用新版本重新生成
+                if (run.platformStrip.isEmpty() && (run.preset == null || run.preset.hasPlatform())) {
+                    // 旧版（没有弯曲站台带数据）的门串：直接清掉，等玩家用新版本重新生成。
+                    // 站台方块选「无」的新门串本来就没有站台带，不能删。
                     deleteRun(server, data, run);
                     changed = true;
                     continue;
@@ -495,14 +561,25 @@ public final class PsdCurve {
                         continue;
                     }
                 }
-                if (!lvl.isLoaded(run.nodeA) || !lvl.isLoaded(run.nodeB)) {
-                    continue;
+                if (run.version < 11) {
+                    // v10：站台带首端比首模块外缘多出半格，深出站台两端不相等；统一裁到模块外缘后重延长
+                    if (migrateStripEnds(lvl, run, 11)) {
+                        changed = true;
+                    } else {
+                        continue;
+                    }
                 }
-                boolean okA = PsdCurveMtr.isRailNode(lvl.getBlockState(run.nodeA));
-                boolean okB = PsdCurveMtr.isRailNode(lvl.getBlockState(run.nodeB));
-                if (!okA || !okB) {
-                    deleteRun(server, data, run);
-                    changed = true;
+                if (run.version < 12) {
+                    // v11：延长后再按「模块外缘 ± 深出站台格数」硬裁一次，修掉后端仍残留的一小块
+                    if (migrateStripEnds(lvl, run, 12)) {
+                        changed = true;
+                    } else {
+                        continue;
+                    }
+                }
+                if (run.version < 15 && server.getTickCount() % 100 == 0) {
+                    // v14→v15：基准整体回退 1 格，旧门串自动按新算法重建一次；每 5 秒尝试，区块/轨道未就绪则下次再试。
+                    autoRebuildRun(server, lvl, run);
                 }
             }
             if (changed) {
@@ -511,6 +588,48 @@ public final class PsdCurve {
                 PsdCurveNet.broadcast(server);
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * v15：按当前预设与排布算法重建一条旧门串（异步查轨道，回到主线程重建）。
+     * 成功后版本升到 15；查不到轨道或区块未加载则保持旧版本，5 秒后重试。
+     */
+    private static void autoRebuildRun(MinecraftServer server, ServerLevel lvl, PsdCurveRun run) {
+        if (run.preset == null || !AUTO_REBUILDING.add(run.id)) {
+            return;
+        }
+        ServerPlayer player = null;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.level() == lvl) {
+                player = p;
+                break;
+            }
+        }
+        if (player == null) {
+            AUTO_REBUILDING.remove(run.id);
+            return;
+        }
+        final ServerPlayer who = player;
+        final BlockPos start = run.side < 0 ? run.nodeB : run.nodeA;
+        final BlockPos end = run.side < 0 ? run.nodeA : run.nodeB;
+        try {
+            PsdCurveMtr.lookupRail(lvl, start, end, who, handle -> server.execute(() -> {
+                try {
+                    if (handle != null && rebuildRun(lvl, run, handle, start)) {
+                        run.version = 15;
+                        PsdCurveData data = PsdCurveData.get(server);
+                        data.setDirty();
+                        PsdCurveShapes.invalidate();
+                        PsdCurveNet.broadcast(server);
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    AUTO_REBUILDING.remove(run.id);
+                }
+            }));
+        } catch (Throwable t) {
+            AUTO_REBUILDING.remove(run.id);
         }
     }
 
@@ -583,6 +702,28 @@ public final class PsdCurve {
             }
             run.version = targetVersion;
             return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * v10→v11：站台带两端统一裁到首 / 末门模块外缘，再按 {@code deepPlatform} 重新向外延长。
+     *
+     * <p>v10 及更早只裁尾端，首端从轨道采样起点起算、比首模块外缘多出约半格，
+     * 于是「深出站台」设 N 时一端是 N+0.5、另一端是 N（设 4 时实测约 4.3 / 3.7）。
+     * 裁齐后重延长，结果与重新生成完全一致。
+     */
+    private static boolean migrateStripEnds(ServerLevel lvl, PsdCurveRun run, int targetVersion) {
+        try {
+            if (run.platformStrip.size() < 2) {
+                run.version = targetVersion;
+                return true;
+            }
+            final int deep = run.preset == null ? 0 : PsdCurvePreset.clampDeepPlatform(run.preset.deepPlatform);
+            PsdCurveLayout.alignPlatformStripEnds(run.platformStrip, run.modules, deep);
+            // 站台带端点变了 ⇒ 按新带重建载体格与 BE 段索引（delta=0：位置不变，只重算）
+            return migrateShift(lvl, run, 0.0F, targetVersion);
         } catch (Throwable t) {
             return false;
         }
