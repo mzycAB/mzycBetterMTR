@@ -563,6 +563,9 @@ public class SmoothLift implements ModInitializer {
         // 没装 MTR 时内部直接跳过（不硬依赖），装了才真正注册。
         SlabNodes.register();
 
+        // 【1.43.1204】弯曲屏蔽门：预设/门串数据、创建器/删除器、碰撞载体方块、同步通道。
+        smooth.lift.psdcurve.PsdCurve.init();
+
         // 指令树全部在 registerCommands 里注册（抽出来是为了能脱离游戏环境做指令树校验）
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 registerCommands(dispatcher));
@@ -588,6 +591,11 @@ public class SmoothLift implements ModInitializer {
             // 【1.50】石斧右键屏蔽门 = 打开提示音设置界面（在客户端），这里同样拦掉默认交互。
             if (player.getMainHandItem().is(Items.STONE_AXE)
                     && isPsdDoor(world.getBlockState(hitResult.getBlockPos()))) {
+                return InteractionResult.FAIL;
+            }
+            // 【1.43.1204】石斧右键弯曲屏蔽门碰撞载体 = 打开提示音设置界面（在客户端），同样拦掉默认交互。
+            if (player.getMainHandItem().is(Items.STONE_AXE)
+                    && smooth.lift.psdcurve.PsdCurveCarrierBlock.isCarrier(world.getBlockState(hitResult.getBlockPos()))) {
                 return InteractionResult.FAIL;
             }
             // 【1.45】石斧右键直梯楼层轨道 = 打开提示音设置界面（在客户端），这里同样拦掉默认交互。
@@ -1502,6 +1510,11 @@ public class SmoothLift implements ModInitializer {
             //   （客户端随后还会主动请求一次，盖住 JOIN 时序导致推送丢失的情况）。
             //   ★ 只对**刚进来的这个玩家**发：别人早就收到过自己的结论了。
             RepairNotice.sendTo(handler.player);
+            // 【1.43.1204】弯曲屏蔽门数据同步
+            try {
+                smooth.lift.psdcurve.PsdCurveNet.syncTo(handler.player);
+            } catch (Throwable ignored) {
+            }
         });
 
         // 【10-05】玩家退出时清掉「最近门串」待办队列（免得 Map 越攒越大）。
@@ -1527,6 +1540,10 @@ public class SmoothLift implements ModInitializer {
         // 客户端进世界后主动请求同步：此时双方频道均已就绪，可靠送达
         ServerPlayNetworking.registerGlobalReceiver(REQUEST_SYNC_CHANNEL, (server, player, handler, buf, responseSender) -> {
             server.execute(() -> {
+                try {
+                    smooth.lift.psdcurve.PsdCurveNet.syncTo(player);
+                } catch (Throwable ignored) {
+                }
                 EscalatorSpeedManager.syncToAll(server);
                 EscalatorSpeedManager.sendAudioSyncTo(player, player.serverLevel());
                 EscalatorSpeedManager.sendVolumeSyncTo(player, player.serverLevel());

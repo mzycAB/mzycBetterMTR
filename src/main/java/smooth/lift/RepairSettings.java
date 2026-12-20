@@ -31,12 +31,12 @@ import java.util.regex.Pattern;
  *       {@code MBM_Picture} / {@code MBM_Repair} 三个文件夹平级）；</li>
  *   <li>它是**纯文本**（{@code .txt}），一行一项（{@code 键=值}），玩家双击就能用记事本改；</li>
  *   <li>★ 为什么用 {@code .txt} 而不是无扩展名：用户点名「能不能改成 txt 或者其他的」。
- *       内容本来就只有一行 {@code Repair_Check=1}，纯文本已经是**最轻**的格式
+ *       内容本来就只有一行 {@code Repair_Check=0}（默认不弹窗），纯文本已经是**最轻**的格式
  *       （比 JSON 少一次解析、比 NBT/gzip 少一次解压）；
  *       加 {@code .txt} 只是让 Windows 双击能直接用记事本打开，**不增加任何解析开销**。</li>
  *   <li>★ 文件里**不写任何注释行** —— 用户点名：「mbmsettings 里的 # … 删掉不要注释」。
- *       新建出来的文件就只有一行 {@code Repair_Check=1}；</li>
- *   <li>文件不存在 / 里面没有这一行 ⇒ 按**默认 {@code 1}** 处理（= 还弹窗）；
+ *       新建出来的文件就只有一行 {@code Repair_Check=0}（默认不弹窗）；</li>
+ *   <li>文件不存在 / 里面没有这一行 ⇒ 按**默认 {@code 0}** 处理（= 不弹窗）；
  *       {@code 0} ⇒ 不弹窗，而且**连「有没有导入补丁」都不查**（用户点名的短路语义）；</li>
  *   <li>写的时候**只改这一行**，文件里其它行（玩家自己加的注释 / 以后加的配置项）原样保留。</li>
  * </ul>
@@ -72,8 +72,12 @@ public final class RepairSettings {
     /** 那个开关的键名 —— 用户点名：{@code Repair_Check=1}。 */
     public static final String KEY_REPAIR_CHECK = "Repair_Check";
 
-    /** {@code Repair_Check} 的默认值：{@code 1} = 启动游戏后弹窗（用户点名）。 */
-    public static final int DEFAULT_REPAIR_CHECK = 1;
+    /**
+     * {@code Repair_Check} 的默认值：{@code 0} = 不弹窗。
+     * （2026-12-19 用户点名：第一次加入模组新建的 MBM_settings.txt 默认改成不弹窗的值 0；
+     *   1 = 启动游戏后弹窗，0 = 不弹窗且不再检测补丁。）
+     */
+    public static final int DEFAULT_REPAIR_CHECK = 0;
 
     /**
      * 认的那一行：{@code Repair_Check=<数字>}（前后允许空白、键名大小写**必须**一致）。
@@ -329,11 +333,11 @@ public final class RepairSettings {
      * 「如果我不小心删除了 MBM_settings 里的所有内容，下一次进入存档会恢复吗，
      * 就是那一行 Repair_Check=1」⇒ 所以这里管**三件事**，不只是「文件在不在」：
      * <ol>
-     *   <li>文件不存在 ⇒ 新建，内容就是 {@code Repair_Check=1}；</li>
-     *   <li>文件存在但**被清空 / 删掉了那一行** ⇒ 把 {@code Repair_Check=1} 补回去
+     *   <li>文件不存在 ⇒ 新建，内容就是 {@code Repair_Check=0}（默认不弹窗）；</li>
+     *   <li>文件存在但**被清空 / 删掉了那一行** ⇒ 把默认的 {@code Repair_Check=0} 补回去
      *       （文件里其它内容原样保留，只追加这一行）；</li>
      *   <li>文件存在且那一行还在（无论 0 还是 1）⇒ **不动它**
-     *       —— 玩家点了「不再显示」写进去的 {@code 0} 绝不能被这里覆盖成 1。</li>
+     *       —— 玩家手改的 {@code 1}（要弹窗）绝不能被这里覆盖成 0。</li>
      * </ol>
      *
      * @return 文件现在是否存在且带那一行（true = 已经可用）
@@ -350,14 +354,14 @@ public final class RepairSettings {
         }
         Path existing = existingFile(level.getServer());
         if (existing == null) {
-            // ① 文件根本不在：新建，写默认值 1。
+            // ① 文件根本不在：新建，写默认值 0（不弹窗）。
             return write(level, String.valueOf(DEFAULT_REPAIR_CHECK));
         }
         // ② 文件在：看看里面还有没有那一行。
         if (hasRepairCheckLine(existing)) {
             return true;
         }
-        // ③ 被清空 / 那一行被删掉了 ⇒ 补回默认值 1（其它内容照旧保留）。
+        // ③ 被清空 / 那一行被删掉了 ⇒ 补回默认值 0（其它内容照旧保留）。
         LOGGER.info("[SmoothLift/Repair] {} 里没有 {} 这一行（被清空了？）⇒ 补回默认值 {}",
                 existing.getFileName(), KEY_REPAIR_CHECK, DEFAULT_REPAIR_CHECK);
         return write(level, String.valueOf(DEFAULT_REPAIR_CHECK));
@@ -367,7 +371,7 @@ public final class RepairSettings {
      * 这个文件里到底有没有 {@code Repair_Check=<数字>} 这一行（不管值是 0 还是 1）。
      *
      * <p>★ 与 {@link #isRepairCheckEnabled} 的区别：那个回答「要不要弹窗」，
-     * 这个只回答「那一行在不在」。前者读不到就按默认 1，所以**不能**用它来判断
+     * 这个只回答「那一行在不在」。前者读不到就按默认 0，所以**不能**用它来判断
      * 「文件是不是空的」—— 会把「空的」和「写着 1」混为一谈，就永远不会补写。
      */
     private static boolean hasRepairCheckLine(Path file) {
@@ -399,7 +403,7 @@ public final class RepairSettings {
         java.nio.charset.Charset charset = StandardCharsets.UTF_8;
         try {
             // ★ 写之前先把旧的无扩展名文件改名过来（幂等）：否则会出现
-            //   「旧文件还躺着 Repair_Check=0、这里又新建一个新文件」⇒ 下次读新文件又是默认 1。
+            //   「旧文件还躺着 Repair_Check=1、这里又新建一个新文件」⇒ 下次读新文件又是默认 0，设置就丢了。
             migrateLegacyName(level.getServer());
             // 读**实际存在**的那个（新名字优先、旧名字兜底）：改名失败时就把旧文件写回旧名字，
             // 内容仍然有效，不会出现「两份设置互相打架」。

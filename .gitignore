@@ -38,6 +38,16 @@ build-jar-log*.txt
 api_dump*.txt
 _all_result.txt
 *.log
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# ---- 辅助脚本 / 本地 Python 的派生产物 ----
+__pycache__/
+*.py[cod]
+venv/
+.venv/
 
 # ---- 游戏运行时 ----
 run/
@@ -60,6 +70,7 @@ bin/
 # ---- 操作系统 ----
 .DS_Store
 Thumbs.db
+desktop.ini
 
 # ---- Java / 崩溃转储 ----
 hs_err_*.log

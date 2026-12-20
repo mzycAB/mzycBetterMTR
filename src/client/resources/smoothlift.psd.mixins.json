@@ -19,7 +19,8 @@
     "Mtr4RideTiltMovementMixin",
     "RideTiltPlayerRenderMixin",
     "RideTiltCameraRollMixin",
-    "RideTiltCameraCarryMixin"
+    "RideTiltCameraCarryMixin",
+    "RenderRailsHoldCurveItemMixin"
   ],
   "injectors": {
     "defaultRequire": 1

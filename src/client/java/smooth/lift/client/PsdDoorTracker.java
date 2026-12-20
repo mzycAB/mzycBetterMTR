@@ -220,6 +220,108 @@ public final class PsdDoorTracker {
         accept(rawPos, clamp01(open + 0.1f / 32.0f));
     }
 
+    /**
+     * 【1.43.1204】弯曲屏蔽门：客户端按世界坐标上报一扇曲线门的开合度（它没有方块状态可读）。
+     * 身份仍然走「站台优先」，认不到站台时用门串锚点坐标当 runKey。
+     */
+    public static void acceptCurveDoor(double wx, double wy, double wz, float fraction,
+                                       double anchorX, double anchorY, double anchorZ) {
+        acceptCurveEntry(wx, wy, wz, fraction, anchorX, anchorY, anchorZ, true);
+    }
+
+    /** 弯曲屏蔽门的幕墙 / 转角（非门）：只用于站台广播「整串最近门/距离」基准，不参与铃声与自动开关门。 */
+    public static void acceptCurveWall(double wx, double wy, double wz,
+                                       double anchorX, double anchorY, double anchorZ) {
+        acceptCurveEntry(wx, wy, wz, 0.0f, anchorX, anchorY, anchorZ, false);
+    }
+
+    /** 弯曲屏蔽门身份：站台 id（无站台时由 runAnchor 退化）。 */
+    public static long curvePlatformId(double wx, double wy, double wz) {
+        return MtrDwellAccess.platformIdAt(wx, wy, wz);
+    }
+
+    /** 与 {@link #acceptCurveDoor} 完全同一套 runKey 口径，供石斧界面构造身份。 */
+    public static long curveRunKey(long platformId, long runAnchorKey) {
+        return MtrDwellAccess.isPlatformKnown(platformId) ? platformKey(platformId) : runAnchorKey;
+    }
+
+    private static void acceptCurveEntry(double wx, double wy, double wz, float fraction,
+                                         double anchorX, double anchorY, double anchorZ, boolean door) {
+        Minecraft mc = Minecraft.getInstance();
+        Level level = mc.level;
+        if (level == null) {
+            return;
+        }
+        if (dimension != level.dimension()) {
+            dimension = level.dimension();
+            LIVE.clear();
+            RUN_CACHE.clear();
+            RUN_INCOMPLETE.clear();
+            RUN_RETRY_AT.clear();
+            LEGACY_STATION_KEY.clear();
+            PLATFORM_CACHE.clear();
+            PLATFORM_NEXT_TRY.clear();
+            PLATFORM_LOGGED.clear();
+            PLATFORM_FAIL_NEXT_LOG.clear();
+            PLATFORM_FAIL_EXPLAINED.clear();
+            RUN_WALL_CACHE.clear();
+            RUN_WALL_RETRY_AT.clear();
+            CURVE_PLATFORM_CACHE.clear();
+            CURVE_PLATFORM_NEXT_TRY.clear();
+        }
+        BlockPos p = BlockPos.containing(wx, wy, wz);
+        long key = p.asLong();
+        long anchorKey = BlockPos.containing(anchorX, anchorY, anchorZ).asLong();
+        // 【性能修订】走按模块格缓存的站台识别，不再每 tick 每模块直接反射遍历全部站台。
+        long platformId = curvePlatformIdCached(level, key, wx, wy, wz);
+        long runKey = curveRunKey(platformId, anchorKey);
+        // 串锚点映射：让 runAnchorOf / 按门 key 反查串的现有提示音逻辑也能认出弯曲门
+        RUN_CACHE.put(key, anchorKey);
+        long now = level.getGameTime();
+        float f = clamp01(fraction);
+        Entry entry = LIVE.get(key);
+        if (entry == null) {
+            LIVE.put(key, new Entry(key, runKey, wx, wy, wz, f, now, platformId, door));
+        } else {
+            entry.fraction = f;
+            entry.tick = now;
+            entry.runKey = runKey;
+            entry.platformId = platformId;
+        }
+    }
+
+    /**
+     * 【1.43.1204 性能修订】曲线屏蔽门模块的站台识别缓存（键 = 模块所在方块格 asLong）。
+     *
+     * <p>原来 {@link #acceptCurveEntry} 每 tick 每个模块都直接调 {@link MtrDwellAccess#platformIdAt}
+     * （遍历全部 MTR 站台 + 反射读坐标），一条长曲线站台一秒要反射成百上千次。这里沿用普通屏蔽门
+     * {@link #PLATFORM_CACHE} / {@link #PLATFORM_NEXT_TRY} 的同一套口径：
+     * 认到的永久缓存（换维度 / 方块变化 / 断线时作废）；认不到的按 {@link #PLATFORM_RETRY_TICKS} 节流重试，
+     * 并按键错峰（同一条曲线成百模块不会在同一 tick 一起重试），认到为止。</p>
+     */
+    private static final Map<Long, Long> CURVE_PLATFORM_CACHE = new HashMap<>();
+    private static final Map<Long, Long> CURVE_PLATFORM_NEXT_TRY = new HashMap<>();
+
+    private static long curvePlatformIdCached(Level level, long key, double wx, double wy, double wz) {
+        Long known = CURVE_PLATFORM_CACHE.get(key);
+        if (known != null) {
+            return known;
+        }
+        long now = level.getGameTime();
+        Long nextTry = CURVE_PLATFORM_NEXT_TRY.get(key);
+        if (nextTry != null && now < nextTry) {
+            return MtrDwellAccess.PLATFORM_ID_NONE;
+        }
+        long id = MtrDwellAccess.platformIdAt(wx, wy, wz);
+        if (MtrDwellAccess.isPlatformKnown(id)) {
+            CURVE_PLATFORM_CACHE.put(key, id);
+            CURVE_PLATFORM_NEXT_TRY.remove(key);
+            return id;
+        }
+        CURVE_PLATFORM_NEXT_TRY.put(key, now + PLATFORM_RETRY_TICKS + Math.floorMod(key, 40L));
+        return MtrDwellAccess.PLATFORM_ID_NONE;
+    }
+
     private static void accept(BlockPos rawPos, float fraction) {
         Minecraft mc = Minecraft.getInstance();
         Level level = mc.level;
@@ -273,6 +375,8 @@ public final class PsdDoorTracker {
             // 【1.29】本串幕墙/幕墙尾部的位置缓存也作废（换了世界，方块对不上）。
             RUN_WALL_CACHE.clear();
             RUN_WALL_RETRY_AT.clear();
+            CURVE_PLATFORM_CACHE.clear();
+            CURVE_PLATFORM_NEXT_TRY.clear();
         }
         long key = anchorOf(state, rawPos);
         long runKey = runKeyOf(level, state, rawPos, key);
@@ -384,6 +488,8 @@ public final class PsdDoorTracker {
         RUN_WALL_RETRY_AT.clear();
         PLATFORM_CACHE.clear();
         PLATFORM_NEXT_TRY.clear();
+        CURVE_PLATFORM_CACHE.clear();
+        CURVE_PLATFORM_NEXT_TRY.clear();
         // ★ 日志去重表 PLATFORM_LOGGED **不清**：同一个站台只该在日志里出现一次，
         //   否则拿 Axiom 摆一排门就会刷一屏「认到站台」。
     }
@@ -399,6 +505,8 @@ public final class PsdDoorTracker {
         // 【1.27】站台身份也跟着作废：换了世界，id 不再对应同一批门。
         PLATFORM_CACHE.clear();
         PLATFORM_NEXT_TRY.clear();
+        CURVE_PLATFORM_CACHE.clear();
+        CURVE_PLATFORM_NEXT_TRY.clear();
         PLATFORM_LOGGED.clear();
         // 【1.28】诊断节流一起作废。
         PLATFORM_FAIL_NEXT_LOG.clear();

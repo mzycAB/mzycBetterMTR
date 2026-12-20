@@ -26,6 +26,8 @@ import smooth.lift.EscalatorSpeedManager;
 import smooth.lift.EscalatorUtil;
 import smooth.lift.SmoothLift;
 import smooth.lift.client.slab.SlabRailOffsets;
+import smooth.lift.client.psdcurve.ClientPsdCurve;
+import smooth.lift.psdcurve.PsdCurveCarrierBlock;
 import smooth.lift.slab.SlabNodes;
 
 import java.util.HashMap;
@@ -226,6 +228,9 @@ public class SmoothLiftClient implements ClientModInitializer {
             ClientTickEvents.END_CLIENT_TICK.register(SlabRailOffsets::onClientTick);
         }
 
+        // 【1.43.1204】弯曲屏蔽门：同步 / 渲染 / 开门动画 / 预设编辑器 / 长按 Shift 进度条。
+        smooth.lift.client.psdcurve.PsdCurveClient.init();
+
         // 拿着石斧右键扶梯 -> 打开速度输入界面
         UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
             if (!world.isClientSide() || hand != InteractionHand.MAIN_HAND) {
@@ -261,6 +266,27 @@ public class SmoothLiftClient implements ClientModInitializer {
             return InteractionResult.FAIL;
         });
 
+        // 【修订】MTR 刷子 / 原版剪刀右键弯曲屏蔽门：必须直接识别这两件物品（不是石斧）。
+        //   刷子：循环线路图 / 方向牌方向；剪刀：高屏蔽门 ↔ MTR PERSISTENT 吊板形态。
+        UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+            if (!world.isClientSide() || hand != InteractionHand.MAIN_HAND) {
+                return InteractionResult.PASS;
+            }
+            final var stack = player.getMainHandItem();
+            final var itemId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+            final boolean brush = "mtr".equals(itemId.getNamespace()) && "brush".equals(itemId.getPath());
+            final boolean shears = stack.is(Items.SHEARS);
+            if (!brush && !shears) {
+                return InteractionResult.PASS;
+            }
+            BlockPos pos = hitResult.getBlockPos();
+            if (PsdCurveCarrierBlock.isCarrier(world.getBlockState(pos))
+                    && ClientPsdCurve.usePsdTool(pos, hitResult.getLocation(), shears)) {
+                return InteractionResult.FAIL;
+            }
+            return InteractionResult.PASS;
+        });
+
         // 【1.50】拿着石斧右键**屏蔽门** -> 打开开关门提示音界面（与直梯那份布局一致：开关 + 两个列表 + 音量）。
         //   「是屏蔽门」按注册名判（psd_door_* / apg_door_*），不依赖 MTR 编译期；
         //   玻璃 / 上半格被排除，保证「右键哪一格都是同一扇门」（key 与播放端同一个 anchorOf）。
@@ -272,11 +298,19 @@ public class SmoothLiftClient implements ClientModInitializer {
                 return InteractionResult.PASS;
             }
             BlockPos pos = hitResult.getBlockPos();
-            if (!SmoothLift.isPsdDoor(world.getBlockState(pos))) {
-                return InteractionResult.PASS;
+            if (SmoothLift.isPsdDoor(world.getBlockState(pos))) {
+                Minecraft.getInstance().setScreen(new PsdToneSetupScreen(pos));
+                return InteractionResult.FAIL;
             }
-            Minecraft.getInstance().setScreen(new PsdToneSetupScreen(pos));
-            return InteractionResult.FAIL;
+            // 【1.43.1204】【修订】石斧右键弯曲屏蔽门的碰撞载体：按命中的模块分流
+            //   玻璃 / 尾端玻璃位置 → 弯曲屏蔽门预设编辑界面（与物品栏长按 Shift 同一个 UI）；
+            //   门位置 → 原来的屏蔽门提示音界面（MTR 屏蔽门 UI），见 ClientPsdCurve.openCarrierSetup。
+            if (PsdCurveCarrierBlock.isCarrier(world.getBlockState(pos))) {
+                if (ClientPsdCurve.openCarrierSetup(pos, hitResult.getLocation())) {
+                    return InteractionResult.FAIL;
+                }
+            }
+            return InteractionResult.PASS;
         });
 
         // 【09-30】拿着石斧右键**闸机**（进站 / 出站） -> 打开闸机提示音界面。

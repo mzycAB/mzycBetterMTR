@@ -9,7 +9,8 @@
 		"EscalatorAoStashMixin",
 		"EscalatorAoSampleMixin",
 		"EscalatorFlatLightMixin",
-		"ZhajiSoundMixin"
+		"ZhajiSoundMixin",
+		"AbstractContainerScreenAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1

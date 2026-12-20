@@ -353,18 +353,31 @@ public class PsdToneSetupScreen extends Screen {
     private static volatile PsdToneSetupScreen OPEN;
 
     public PsdToneSetupScreen(BlockPos pos) {
+        this(pos, runKeyFor(pos), runAnchorFor(pos), platformIdFor(pos));
+    }
+
+    private static long runKeyFor(BlockPos pos) {
+        Level level = Minecraft.getInstance().level;
+        return level == null ? pos.asLong() : PsdDoorTracker.runKeyOf(level, pos);
+    }
+
+    private static long runAnchorFor(BlockPos pos) {
+        Level level = Minecraft.getInstance().level;
+        return level == null ? pos.asLong() : PsdDoorTracker.runAnchorOf(level, pos);
+    }
+
+    private static long platformIdFor(BlockPos pos) {
+        Level level = Minecraft.getInstance().level;
+        return level == null ? MtrDwellAccess.PLATFORM_ID_NONE : PsdDoorTracker.platformIdOf(level, pos);
+    }
+
+    /** 【1.43.1204】弯曲屏蔽门：由建造器/石斧显式传入与播放端一致的三项身份（无对应实体 PSD 方块可探测）。 */
+    public PsdToneSetupScreen(BlockPos pos, long runKey, long runAnchor, long runPlatformId) {
         super(Component.literal("选择屏蔽门开关门提示音"));
         this.pos = pos;
-        Level level = Minecraft.getInstance().level;
-        // 【1.21】串锚点必须与播放端**读配置**时用同一份算法
-        //   （【1.27】优先 MTR 站台；认不到才沿水平方向把相连的 站台门 / 屏蔽门玻璃 / 玻璃端
-        //    走成一串、取 asLong 最小），
-        //   否则会「在甲门配好、乙门响的时候查不到这份设置」。
-        this.runKey = level == null ? pos.asLong() : PsdDoorTracker.runKeyOf(level, pos);
-        // 【10-03 五改】两项新设置的键 = **门串锚点**（不是上面那个车站级 runKey）；顺带记下站台 id。
-        this.runAnchor = level == null ? pos.asLong() : PsdDoorTracker.runAnchorOf(level, pos);
-        this.runPlatformId = level == null
-                ? MtrDwellAccess.PLATFORM_ID_NONE : PsdDoorTracker.platformIdOf(level, pos);
+        this.runKey = runKey;
+        this.runAnchor = runAnchor;
+        this.runPlatformId = runPlatformId;
     }
 
     /** 服务端同步回来时刷新列表（界面还开着的情况下）。 */

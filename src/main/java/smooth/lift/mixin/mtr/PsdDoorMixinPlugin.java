@@ -160,6 +160,11 @@ public class PsdDoorMixinPlugin implements IMixinConfigPlugin {
             return tiltTargetPresent("org.mtr.mod.client.VehicleRidingMovement",
                     "MTR4 相机位置随列车偏转（门禁借骑乘链路；目标类是原版 Camera#setup）");
         }
+        // 【1.43.1204】手持曲线屏蔽门建造器/删除器时，让 MTR 像拿刷子一样显示轨道与节点预览
+        if (mixinClassName.endsWith("RenderRailsHoldCurveItemMixin")) {
+            return maskTargetPresent("org.mtr.mod.render.RenderRails",
+                    "MTR4 手持建造器/删除器时显示铁轨与节点细节（RenderRails.isHoldingRailRelated）");
+        }
         return false;
     }
 

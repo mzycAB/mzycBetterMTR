@@ -77,6 +77,14 @@ public final class PictureBlocks {
                 if (BuiltInRegistries.ITEM.containsKey(SlabNodes.SLAB_NODE_ID)) {
                     entries.accept(new ItemStack(BuiltInRegistries.ITEM.get(SlabNodes.SLAB_NODE_ID)));
                 }
+
+                // 【1.43.1204】弯曲屏蔽门的创建器 / 删除器（MBM 标签内）。
+                if (BuiltInRegistries.ITEM.containsKey(smooth.lift.psdcurve.PsdCurveItems.CREATOR_ID)) {
+                    entries.accept(new ItemStack(BuiltInRegistries.ITEM.get(smooth.lift.psdcurve.PsdCurveItems.CREATOR_ID)));
+                }
+                if (BuiltInRegistries.ITEM.containsKey(smooth.lift.psdcurve.PsdCurveItems.DELETER_ID)) {
+                    entries.accept(new ItemStack(BuiltInRegistries.ITEM.get(smooth.lift.psdcurve.PsdCurveItems.DELETER_ID)));
+                }
             })
             .build();
 
