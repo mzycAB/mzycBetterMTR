@@ -80,6 +80,11 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
         final BlockPos bp = be.getBlockPos();
         final float[] arr = ClientPsdCurve.peekOpen(run.id);
 
+        // 【性能】整条门串每帧只查一次站台（结果本来也是按 run.id 缓存 5 秒的），
+        // 不再让每个模块的吊板内容/色带/APG 板各查一遍。
+        final long platformId = PsdRouteMap.platformIdFor(run,
+                bp.getX() + 0.5F, bp.getY() + 0.5F, bp.getZ() + 0.5F);
+
         // 1) 屏蔽门模块
         if (be.modules != null) {
             for (int idx : be.modules) {
@@ -105,7 +110,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
                 ps.translate(rx - bp.getX(), m.y - bp.getY(), rz - bp.getZ());
                 float yaw = (float) Math.toDegrees(Math.atan2(-m.tz, m.tx));
                 ps.mulPose(Axis.YP.rotationDegrees(yaw));
-                drawModule(ps, buffers, run, idx, m, open, packedLight);
+                drawModule(ps, buffers, run, idx, m, open, packedLight, platformId);
                 if (m.kind == PsdCurveRun.KIND_GLASS && (!run.beamForm || m.style == PsdCurvePreset.TYPE_APG)) {
                     drawGlassDoorJointPosts(ps, buffers, run, m, packedLight);
                 }
@@ -151,7 +156,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
     }
 
     private static void drawModule(PoseStack ps, MultiBufferSource buffers, PsdCurveRun run, int idx,
-                                   PsdCurveRun.Module m, float open, int light) {
+                                   PsdCurveRun.Module m, float open, int light, long platformId) {
         boolean apg;
         switch (m.kind) {
             case PsdCurveRun.KIND_DOOR -> {
@@ -169,7 +174,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
                 if (!run.beamForm || apg) {
                     drawGlass(ps, buffers, run, idx, m, light);
                     if (apg && run.preset.glassJoined) {
-                        drawApgBoard(ps, buffers, run, idx, m, light);
+                        drawApgBoard(ps, buffers, run, idx, m, light, platformId);
                     }
                 }
             }
@@ -197,7 +202,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
                 }
             }
             // MTR 原生吊板底部线路色带（同类型连续模块之间不断开，只有门/玻璃交界才允许断开）
-            drawBeamColorStrip(ps, buffers, run, idx, m, beamW, light);
+            drawBeamColorStrip(ps, buffers, run, idx, m, beamW, light, platformId);
             // 门上方吊板底部的小门灯（随门开合切换 light_on / light_off）
             if (m.kind == PsdCurveRun.KIND_DOOR) {
                 drawDoorIndicatorLight(ps, buffers, open, light, run.beamForm ? PERSISTENT_OFFSET : 0.0F);
@@ -207,7 +212,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
             // - 玻璃上方吊板只在刷在一起时显示（内容为全部/线路图）；
             // - 内容选「无」/与模块类型不匹配时不显示。
             if (nonApgBeamDisplayAllowed(run, m)) {
-                drawTopBeamDisplay(ps, buffers, run, idx, light);
+                drawTopBeamDisplay(ps, buffers, run, idx, light, platformId);
             }
             // 吊板模块接缝：连续玻璃（刷在一起）内部不画，门/玻璃交界与不刷在一起处画细竖缝
             drawBeamSeams(ps, buffers, run, idx, m, beamW, light);
@@ -292,8 +297,9 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
      * - 特殊间隔玻璃格由「特殊格显示线路图」开关决定是否参与显示；尾端吊板不显示。
      * 贴图横向铺满整段连续同类模块，每格只画自己的切片。
      */
-    private static void drawTopBeamDisplay(PoseStack ps, MultiBufferSource buffers, PsdCurveRun run, int idx, int light) {
-        drawBeamDisplay(ps, buffers, run, idx, light, 2.0F + (run.beamForm ? PERSISTENT_OFFSET : 0.0F),
+    private static void drawTopBeamDisplay(PoseStack ps, MultiBufferSource buffers, PsdCurveRun run, int idx,
+                                           int light, long platformId) {
+        drawBeamDisplay(ps, buffers, run, idx, light, platformId, 2.0F + (run.beamForm ? PERSISTENT_OFFSET : 0.0F),
                 1.0F, 6.0F / 16.0F + 0.002F,
                 1.95F / 16.0F, 7.5F / 16.0F, 1.5F / 16.0F);
     }
@@ -344,7 +350,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
      * 缩放参数 scale = 板宽 / 板高，板高 = 1 - topPadding(0.5) - bottomPadding(0.25) = 0.25 格（同 RenderRouteBase）。
      */
     private static void drawApgBoard(PoseStack ps, MultiBufferSource buffers, PsdCurveRun run, int idx,
-                                     PsdCurveRun.Module m, int light) {
+                                     PsdCurveRun.Module m, int light, long platformId) {
         if (!isApgBoardGlass(run, m)) {
             return;
         }
@@ -389,8 +395,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
         final float u0 = (run0 - 0.5F) / span;
         final float u1 = (run1 - 0.5F) / span;
         try {
-            final long platformId = PsdRouteMap.platformIdFor(run, m.x, m.y, m.z);
-            if (platformId < 0L) {
+            if (platformId == PsdRouteMap.NO_PLATFORM) {
                 return;
             }
             // 【修订】从第二次点击的节点 B（车头端）向节点 A 给可显示玻璃段编号：
@@ -436,7 +441,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
     }
 
     private static void drawBeamDisplay(PoseStack ps, MultiBufferSource buffers, PsdCurveRun run, int idx, int light,
-                                        float beamY, float beamH, float z,
+                                        long platformId, float beamY, float beamH, float z,
                                         float topPad, float bottomPad, float sidePad) {
         final int contentCount = contentModuleCount(run);
         if (idx < 0 || idx >= contentCount) {
@@ -482,8 +487,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
         final float u0 = beforeWidth / totalWidth;
         final float u1 = (beforeWidth + width) / totalWidth;
         try {
-            final long platformId = PsdRouteMap.platformIdFor(run, m.x, m.y, m.z);
-            if (platformId < 0L) {
+            if (platformId == PsdRouteMap.NO_PLATFORM) {
                 return;
             }
             final float bandH = beamH - topPad - bottomPad;
@@ -532,9 +536,8 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
 
     /** MTR RenderPSDTop 的 getColorStrip(platformId) 色带：贴在吊板正面底部 y 2.0625~2.09375。 */
     private static void drawBeamColorStrip(PoseStack ps, MultiBufferSource buffers, PsdCurveRun run, int idx,
-                                           PsdCurveRun.Module m, float width, int light) {
+                                           PsdCurveRun.Module m, float width, int light, long platformId) {
         try {
-            final long platformId = PsdRouteMap.platformIdFor(run, m.x, m.y, m.z);
             final ResourceLocation rl = PsdRouteMap.colorStripTexture(platformId);
             if (rl == null) {
                 return;

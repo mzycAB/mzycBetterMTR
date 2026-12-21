@@ -198,8 +198,8 @@ public final class PsdCurvePreset {
 
     public static String glassPlacementName(int placement) {
         return switch (placement) {
-            case PLACE_FRONT -> "前端(B)";
-            case PLACE_BACK -> "后端(A)";
+            case PLACE_FRONT -> "前端";
+            case PLACE_BACK -> "后端";
             case PLACE_BOTH -> "双端";
             default -> "无";
         };

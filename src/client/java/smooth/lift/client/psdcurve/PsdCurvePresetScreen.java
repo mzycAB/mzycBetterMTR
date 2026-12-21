@@ -626,11 +626,11 @@ public class PsdCurvePresetScreen extends Screen {
         y += ROW_STEP;
         g.drawString(this.font, "特殊格吊板/吊板内容", labelX, y + 6, 0xE0E0E0, false);
         y += ROW_STEP;
-        g.drawString(this.font, "玻璃排布（从B端数）", labelX, y + 5, 0xE0E0E0, false);
+        g.drawString(this.font, "玻璃排布", labelX, y + 5, 0xE0E0E0, false);
         y += ROW_STEP;
-        g.drawString(this.font, "前(B)/后(A)偏移（负=向内 正=向外）", labelX, y + 5, 0xE0E0E0, false);
+        g.drawString(this.font, "前/后偏移", labelX, y + 5, 0xE0E0E0, false);
         y += ROW_STEP;
-        g.drawString(this.font, "轨道中心外移/深出站台（格）", labelX, y + 5, 0xE0E0E0, false);
+        g.drawString(this.font, "轨道中心外移/深出站台", labelX, y + 5, 0xE0E0E0, false);
         y += ROW_STEP;
         g.drawString(this.font, "上/下偏移 / 左/右偏移", labelX, y + 5, 0xE0E0E0, false);
 

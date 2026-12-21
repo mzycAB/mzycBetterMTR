@@ -39,6 +39,9 @@ import smooth.lift.psdcurve.PsdCurveCarrierBlock;
  *
  * <p>只在 MTR4 的 {@code RenderVehicleHelper} 存在时由 {@code PsdDoorMixinPlugin} 放行加载，
  * 没装 MTR 时安静跳过（同 {@link Mtr4PsdDoorMixin} 的门禁约定）。</p>
+ *
+ * <p>【1.46.1204】命中载体时还必须校验侧别：doorway 盒在模型局部偏向车的某一侧，
+ * 只用这一侧的载体格作为开门依据；对向站台 / 另一串门的载体不再让另一侧车门也打开。</p>
  */
 @Pseudo
 @Mixin(targets = "org.mtr.mod.render.RenderVehicleHelper")
@@ -83,10 +86,40 @@ public abstract class Mtr4CanOpenDoorsMixin {
             final int y1 = (int) Math.floor(maxY + 2.0D);
             final int z0 = (int) Math.floor(minZ - 1.0D);
             final int z1 = (int) Math.floor(maxZ + 1.0D);
+            // 【1.46.1204 修订】车门 doorway 盒在车体模型局部坐标里偏向车的某一侧（左/右）。
+            // 扫到的载体格必须和这扇门在同一侧，否则对向站台 / 旁边另一串门的载体也会被判成「可以开门」，
+            // 列车停靠弯曲站台时就会两侧车门一起开。
+            final double localCenterX = (box.getMinXMapped() + box.getMaxXMapped()) * 0.5D;
+            // 旧式（模型里没定义 doorway 部件）的兜底 doorway 盒横跨整个车宽，左右两侧共用同一个盒，
+            // 本身无法区分侧别，保持原样（这种车在 MTR 原版站台上也是两侧一起开）。
+            final boolean sided = Math.abs(localCenterX) > 0.05D
+                    && box.getMaxXMapped() - box.getMinXMapped() < 1.0D;
+            final double sideSign = localCenterX < 0.0D ? -1.0D : 1.0D;
+            double lateralX = 1.0D;
+            double lateralZ = 0.0D;
+            if (sided) {
+                // 模型局部 +X 经同一套 rotateX/rotateY 变换到世界后的水平方向
+                final Vector3d origin = transform(0.0D, 0.0D, 0.0D, pitch, yaw, positionAndRotation);
+                final Vector3d xAxis = transform(1.0D, 0.0D, 0.0D, pitch, yaw, positionAndRotation);
+                double lx = xAxis.getXMapped() - origin.getXMapped();
+                double lz = xAxis.getZMapped() - origin.getZMapped();
+                double len = Math.hypot(lx, lz);
+                if (len > 1.0E-6D) {
+                    lateralX = lx / len;
+                    lateralZ = lz / len;
+                }
+            }
             final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
             for (int bx = x0; bx <= x1; bx++) {
                 for (int by = y0; by <= y1; by++) {
                     for (int bz = z0; bz <= z1; bz++) {
+                        if (sided) {
+                            final double ox = bx + 0.5D - positionAndRotation.position.x;
+                            final double oz = bz + 0.5D - positionAndRotation.position.z;
+                            if ((ox * lateralX + oz * lateralZ) * sideSign <= 0.0D) {
+                                continue;
+                            }
+                        }
                         cursor.set(bx, by, bz);
                         final BlockState state = level.getBlockState(cursor);
                         if (PsdCurveCarrierBlock.isCarrier(state)) {

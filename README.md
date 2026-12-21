@@ -1,4 +1,4 @@
-# SmoothLift（mzycBetterMTR）1.45.1204
+# SmoothLift（mzycBetterMTR）1.46.1204
 
 **Minecraft 1.20.4 + Fabric**（Fabric API + Loom）
 
