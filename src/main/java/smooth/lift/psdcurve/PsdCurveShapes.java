@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -33,9 +34,12 @@ public final class PsdCurveShapes {
         List<Integer> doorHits = new ArrayList<>();
         float[][] platformMask; // 0=无站台；0.5=下半砖；1=整格/倒楼梯站台
         boolean hasPlatform;
+        /** 门打开时的形状缓存：按各门 hit 的开合位掩码缓存（上限 32 种组合，防极端开关组合无限增长）。 */
+        final Map<Long, VoxelShape> openShapes = new HashMap<>();
     }
 
-    private static final Map<Long, Entry> CACHE = new HashMap<>();
+    /** 分维度缓存：避免不同维度同一坐标共用一个 Entry 串碰撞形状。 */
+    private static final Map<ResourceLocation, Map<Long, Entry>> CACHE = new HashMap<>();
 
     private PsdCurveShapes() {
     }
@@ -51,23 +55,26 @@ public final class PsdCurveShapes {
         if (!(access instanceof Level level)) {
             return Shapes.empty();
         }
-        List<PsdCurveRun> runs = runsOf(level);
-        if (runs.isEmpty()) {
-            return Shapes.empty();
-        }
+        final ResourceLocation dimLoc = level.dimension().location();
         final long key = pos.asLong();
         Entry entry;
         synchronized (CACHE) {
-            entry = CACHE.get(key);
+            Map<Long, Entry> byPos = CACHE.get(dimLoc);
+            entry = byPos == null ? null : byPos.get(key);
         }
         if (entry == null) {
-            entry = buildEntry(level, runs, pos);
-            synchronized (CACHE) {
-                CACHE.put(key, entry);
+            List<PsdCurveRun> runs = runsOf(level);
+            if (runs.isEmpty()) {
+                return Shapes.empty();
             }
-        }
-        if (entry == null) {
-            return Shapes.empty();
+            entry = buildEntry(level, runs, pos);
+            if (entry == null) {
+                return Shapes.empty();
+            }
+            synchronized (CACHE) {
+                Map<Long, Entry> byPos = CACHE.computeIfAbsent(dimLoc, k -> new HashMap<>());
+                byPos.put(key, entry);
+            }
         }
         boolean anyOpenDoor = false;
         for (int i = 0; i < entry.doorHits.size(); i++) {
@@ -79,7 +86,38 @@ public final class PsdCurveShapes {
         if (!anyOpenDoor) {
             return entry.closed;
         }
-        return buildShape(runs, entry.hits, entry.platformMask, pos, true);
+        // 门开着时按开合掩码复用已合并好的 VoxelShape，避免每次物理碰撞查询都做 256 子格 Shapes.or 合并。
+        if (entry.doorHits.size() < 62) {
+            long mask = 0L;
+            for (int i = 0; i < entry.doorHits.size(); i++) {
+                if (openQuery.isOpen(entry.doorRunIds.get(i), entry.doorHits.get(i))) {
+                    mask |= (1L << i);
+                }
+            }
+            synchronized (entry) {
+                VoxelShape cached = entry.openShapes.get(mask);
+                if (cached != null) {
+                    return cached;
+                }
+            }
+            List<PsdCurveRun> openRuns = runsOf(level);
+            if (openRuns.isEmpty()) {
+                return entry.closed;
+            }
+            VoxelShape built = buildShape(openRuns, entry.hits, entry.platformMask, pos, true);
+            synchronized (entry) {
+                if (entry.openShapes.size() >= 32) {
+                    entry.openShapes.clear();
+                }
+                entry.openShapes.put(mask, built);
+            }
+            return built;
+        }
+        List<PsdCurveRun> openRuns = runsOf(level);
+        if (openRuns.isEmpty()) {
+            return entry.closed;
+        }
+        return buildShape(openRuns, entry.hits, entry.platformMask, pos, true);
     }
 
     private static List<PsdCurveRun> runsOf(Level level) {
@@ -175,8 +213,16 @@ public final class PsdCurveShapes {
         VoxelShape shape = Shapes.empty();
         // 【性能】hits 对应的 run 只解析一次，避免 256 个子格 × 每条 hit 重复线性 findRun。
         final PsdCurveRun[] hitRuns = new PsdCurveRun[hits.size()];
+        final boolean[] openByHit = new boolean[hits.size()];
         for (int h = 0; h < hits.size(); h++) {
             hitRuns[h] = findRun(runs, hits.get(h)[0]);
+            int code = (int) hits.get(h)[1];
+            if (skipOpenDoors && code >= 0 && hitRuns[h] != null
+                    && code < hitRuns[h].modules.size()
+                    && hitRuns[h].modules.get(code).kind == PsdCurveRun.KIND_DOOR) {
+                // 开门判定每 hit 只做一次，不再放进 256 子格内层循环重复调用 openQuery。
+                openByHit[h] = openQuery.isOpen(hitRuns[h].id, code);
+            }
         }
         for (int i = 0; i < r; i++) {
             for (int j = 0; j < r; j++) {
@@ -220,8 +266,7 @@ public final class PsdCurveShapes {
                     int idx = idxCode;
                     PsdCurveRun.Module m = run.modules.get(idx);
                     final float moduleHeight = m.height(run.preset.cornerStyle);
-                    final boolean openDoor = skipOpenDoors && m.kind == PsdCurveRun.KIND_DOOR
-                            && openQuery.isOpen(run.id, idx);
+                    final boolean openDoor = openByHit[h];
                     if (!PsdCurveLayout.moduleContains(m, px, pz, m.width * 0.5D + 0.03D)) {
                         continue;
                     }

@@ -1,5 +1,8 @@
 # ===== mzycBetterMTR 通用 .gitignore（五个版本共用，保持一字不差）=====
 
+# ---- 顶层临时提取的参考资源（真正资源在 src/main/resources/assets 下）----
+/assets/
+
 # ---- gradle / 构建产物 ----
 .gradle/
 build/
@@ -9,6 +12,7 @@ classes/
 *.class
 .fabric/
 gradle-app.setting
+.gradle-cache/
 
 # ---- 本地临时 / 移植 / 对照目录（不属于源码）----
 _baseline/
@@ -47,11 +51,17 @@ _all_result.txt
 # ---- 辅助脚本 / 本地 Python 的派生产物 ----
 __pycache__/
 *.py[cod]
+tmp_*.py
+/preview_*.png
 venv/
 .venv/
+.kotlin/
+.gradle-user-home/
+local.properties
 
 # ---- 游戏运行时 ----
 run/
+run-*/
 logs/
 crash-reports/
 saves/
@@ -67,6 +77,10 @@ bin/
 .classpath
 .project
 *.launch
+.nb-gradle/
+.mcp/
+.vs/
+.fleet/
 
 # ---- 操作系统 ----
 .DS_Store

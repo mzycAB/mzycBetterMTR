@@ -422,7 +422,7 @@ public class ZhajiToneSetupScreen extends Screen {
      *
      * <p>★ 用「本组的原始值」而不是「生效值」打 ✓：本组没设过时该显示「默认」这一行被选中，
      * 而不是显示维度默认层恰好是什么 —— 否则玩家在同一页面上看到的 ✓ 与「他现在改的是哪一层」不一致
-     * （屏蔽门那几个二级页也是这个口径）。生效值另有 {@link #effectiveValue} 供状态行用。
+     * （屏蔽门那几个二级页也是这个口径）。
      */
     private String currentValue(String which) {
         Level level = mcLevel();
@@ -434,15 +434,6 @@ public class ZhajiToneSetupScreen extends Screen {
         }
         return EscalatorSpeedManager.clientZhajiGroupRecord(level, groupKey)
                 .audioFor(EscalatorSpeedManager.zhajiWhich(which));
-    }
-
-    /** 本组这一侧此刻**生效**的素材（本组设过 → 本组；否则 → 维度默认层）。 */
-    private String effectiveValue(String which) {
-        Level level = mcLevel();
-        if (level == null) {
-            return EscalatorSpeedData.ZHAJI_TONE_DEFAULT;
-        }
-        return EscalatorSpeedManager.getZhajiToneAudio(level, which, groupKey);
     }
 
     /** 本组这一侧此刻**生效**的音量（本组记过 → 本组；否则 → 维度默认层）。 */
@@ -457,17 +448,6 @@ public class ZhajiToneSetupScreen extends Screen {
     /** 有没有算出「这一组」（算不出 = 退化成编辑维度默认层，旧行为）。 */
     private boolean inGroup() {
         return groupKey != EscalatorSpeedManager.ZHAJI_GROUP_NONE;
-    }
-
-    /** 状态行后缀：本组有没有单独设置过（让玩家知道「下面这些值是本组的还是跟默认的」）。 */
-    private String groupNote() {
-        if (!inGroup()) {
-            return "";
-        }
-        Level level = mcLevel();
-        boolean empty = level == null
-                || EscalatorSpeedManager.clientZhajiGroupRecord(level, groupKey).isEmpty();
-        return empty ? "　｜　本组未单独设置" : "　｜　本组已单独设置";
     }
 
     /** 点左列某一行：从文件夹导入并设为本组的这一侧。 */
@@ -571,7 +551,7 @@ public class ZhajiToneSetupScreen extends Screen {
         }
         // ★【1.30】用户点名「所有 UI 里按完按钮出现在下方的黄色和白色小字全部删掉」⇒
         //   这一页原来那行灰字常驻信息（「生效 进站：…　出站：…」）+ 黄字操作反馈**都不再画**。
-        //   setStatus()/statusText 与 effectiveValue/groupNote 仍保留（同步与聊天回执照旧）。
+        //   setStatus()/statusText 仍保留（同步与聊天回执照旧）。
     }
 
     /** 二级页：两列 + 中间一条竖线 + 表头（与直梯/屏蔽门那几页同一版式）。 */

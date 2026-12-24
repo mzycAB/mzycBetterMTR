@@ -304,6 +304,7 @@ public final class PsdCurveLayout {
         // 【修订】轨道长度不能被模块整除时，尾部会剩 <1 格余量；尾端模块紧贴最后一节内容模块（不留空洞）。
         double contentEnd = Math.max(start, arc);
         double endArc;
+        final int contentModuleCount = slots.size();
         if (hasStartEnd) {
             // 起点端固定用 MTR 左尾端样式
             slots.add(new double[]{PsdCurveRun.KIND_END, 0.5D, 1.0D, PsdCurvePreset.END_LEFT});
@@ -329,6 +330,10 @@ public final class PsdCurveLayout {
             module.z += module.tz * longitudinal;
             result.modules.add(module);
         }
+        // 【v16】所有样式的门模块保持直板不随曲线弯折：玻璃仍按各自采样切线沿曲线排布，
+        // 门则摆在左右两边相邻玻璃中心点的连线上（中心取连线中点、朝向取连线方向）。
+        placeDoorsOnGlassChord(result.modules, contentModuleCount, hasStartEnd, hasFarEnd,
+                preset.cornerStyle);
 
         // 3) 碰撞载体格：门板矩形栅格化
         final LinkedHashSet<Long> carrierSet = new LinkedHashSet<>();
@@ -788,6 +793,62 @@ public final class PsdCurveLayout {
             len = 1.0D;
         }
         return new double[]{x, y, z, dx / len, dz / len};
+    }
+
+    /**
+     * 【v16】所有样式的门模块保持直板：不跟随自身弧长切线，而是摆在左右两侧相邻玻璃中心点的连线上。
+     * 玻璃模块继续按各自采样切线沿曲线弯曲排布。
+     *
+     * <p>墙面顺序是「起点尾端（若有）→ 内容模块 → 终点尾端（若有）」，与 {@code modules} 列表顺序不同
+     * （尾端是后追加的）。门中心取左右相邻玻璃中心的连线中点，门方向（局部 +X）取左玻璃指向右玻璃的单位向量。
+     * 任一侧没有相邻玻璃 / 转角玻璃（例如连续两扇门之间没有玻璃，或门在门串最外端）时保持原弧长切线摆放。</p>
+     */
+    private static void placeDoorsOnGlassChord(List<PsdCurveRun.Module> modules, int contentModuleCount,
+                                               boolean hasStartEnd, boolean hasFarEnd, int cornerStyle) {
+        if (modules == null || modules.isEmpty()) {
+            return;
+        }
+        final List<Integer> wallOrder = new ArrayList<>(modules.size());
+        final int startEndIdx = hasStartEnd ? contentModuleCount : -1;
+        final int farEndIdx = hasFarEnd ? contentModuleCount + (hasStartEnd ? 1 : 0) : -1;
+        if (startEndIdx >= 0 && startEndIdx < modules.size()) {
+            wallOrder.add(startEndIdx);
+        }
+        for (int i = 0; i < contentModuleCount && i < modules.size(); i++) {
+            wallOrder.add(i);
+        }
+        if (farEndIdx >= 0 && farEndIdx < modules.size()) {
+            wallOrder.add(farEndIdx);
+        }
+        for (int k = 1; k + 1 < wallOrder.size(); k++) {
+            final PsdCurveRun.Module door = modules.get(wallOrder.get(k));
+            if (door.kind != PsdCurveRun.KIND_DOOR) {
+                continue;
+            }
+            final PsdCurveRun.Module left = modules.get(wallOrder.get(k - 1));
+            final PsdCurveRun.Module right = modules.get(wallOrder.get(k + 1));
+            if (!isDoorChordGlassAnchor(left, cornerStyle) || !isDoorChordGlassAnchor(right, cornerStyle)) {
+                continue;
+            }
+            final float dx = right.x - left.x;
+            final float dz = right.z - left.z;
+            final float len = (float) Math.hypot(dx, dz);
+            if (len < 0.25F) {
+                continue;
+            }
+            door.x = (left.x + right.x) * 0.5F;
+            door.z = (left.z + right.z) * 0.5F;
+            door.tx = dx / len;
+            door.tz = dz / len;
+        }
+    }
+
+    /** 能作为门两侧连线端点的「玻璃」：普通玻璃模块，或开启了的转角玻璃尾端模块。 */
+    private static boolean isDoorChordGlassAnchor(PsdCurveRun.Module m, int cornerStyle) {
+        if (m.kind == PsdCurveRun.KIND_GLASS) {
+            return m.style != PsdCurvePreset.TYPE_NONE;
+        }
+        return m.kind == PsdCurveRun.KIND_END && cornerStyle != PsdCurvePreset.TYPE_NONE;
     }
 
     /** 某个模块在 (bx,bz) 这一格里的栅格化是否命中（子格中心落在模块矩形内）。 */

@@ -71,7 +71,7 @@ public class PsdToneSetupScreen extends Screen {
      * + 返回/刷新」五行让位。
      *
      * <p>【1.16】从 108 加到 116、{@link #STATUS_Y} 从 -96 挪到 -104：主界面多了一行
-     * 「关门提示音强制等待时长」输入框（见 {@link #CLOSEWAIT_Y}）。
+     * 「关门提示音强制等待时长」输入框（见上方 INPUT_Y 上方一行的说明）。
      * 【1.17】再加到 142、{@link #STATUS_Y} 挪到 -132：主界面又多了一行「到站播放音频」
      * 按钮 + 「等待几秒后播放」输入框（【1.22-2】后这两行在列表页，主界面不放它们）。
      * ★ 加行时必须**同时**改这两个数 —— 只加行不改预留，列表最后几行会被压在那行下面。
@@ -85,8 +85,6 @@ public class PsdToneSetupScreen extends Screen {
     //   下面 STATUS_Y_MAIN / mainStatusY() 必须一起看。
     private static final int BTN_Y = SoundListLayout.BTN_Y;
     private static final int INPUT_Y = -56;
-    /** 【1.16】「关门提示音强制等待时长」输入框那一行的 y（在 {@link #INPUT_Y} 上面一行）。 */
-    private static final int CLOSEWAIT_Y = -82;
     // ★【1.22-2】原来这里有一个 MIDIUM_Y（列表页底部那个「不播」按钮的 y）。
     //   该按钮已挪进右列第 0 行 ⇒ 这个常量不再有任何使用点，直接删掉，别留死常量。
     private static final int STATUS_Y = -132;
@@ -208,8 +206,7 @@ public class PsdToneSetupScreen extends Screen {
 
     // 【1.18】原来还有个 T_NOTE = 1（「（暂无）」那类灰字小注）。用户点名「ui 里的灰色小字删掉」
     //   ⇒ 那些行连生成带渲染一起删了；空列表就空着，列首标题已经说明这一列是什么。
-    private static final int T_PICK = 2;   // 点=设为该项音频（默认 / 不播 / 某段音频）
-
+    
     private static final class Row {
         final int type;
         final String which;   // open / close；标题行为 null
@@ -737,14 +734,6 @@ public class PsdToneSetupScreen extends Screen {
         return cx + 4 + this.font.width("默认音量") + 2;
     }
 
-    private int bottomWaitLabelX(int cx) {
-        return bottomLoudBoxX(cx) + BOTTOM_LOUD_W + 10;
-    }
-
-    private int bottomWaitBoxX(int cx) {
-        return bottomWaitLabelX(cx) + this.font.width("强制等待") + 2;
-    }
-
     /**
      * 【1.17】把主界面三个输入框一次性落地（= 原来三个「应用」按钮干的事）。
      *
@@ -1056,42 +1045,6 @@ public class PsdToneSetupScreen extends Screen {
             EscalatorSpeedManager.applyClientPsdRunLocal(level.dimension(), runAnchor,
                     t -> t.withDepartDelaySeconds(EscalatorSpeedData.clampPsdDepartDelaySeconds(seconds)));
         }
-    }
-
-    /** 【1.17】把「共用默认音量」发出去 = {@code /pbmloud <音量>}。 */
-    private void sendSetPsdVolume(int v) {
-        FriendlyByteBuf buf = PacketByteBufs.create();
-        buf.writeLong(runKey); // 【1.20】这一扇门
-        buf.writeVarInt(v);
-        ClientPlayNetworking.send(SmoothLift.SET_PSD_CHIME_VOLUME_CHANNEL, buf);
-        setStatus("已把这一串屏蔽门的音量设为 " + v);
-        Level level = mcLevel();
-        if (level != null) {
-            EscalatorSpeedManager.applyClientPsdDoorLocal(level.dimension(), runKey,
-                    t -> t.withVolume(EscalatorSpeedData.clampLiftHelpVolume(v)));
-        }
-    }
-
-    /** 总开关是否开着（镜像里没有 → 默认开）。 */
-    private boolean isMasterEnabled() {
-        Level level = mcLevel();
-        return level == null || EscalatorSpeedManager.isDoorPsdHelpEnabled(level, runKey);
-    }
-
-    private void toggleMaster() {
-        boolean next = !isMasterEnabled();
-        FriendlyByteBuf buf = PacketByteBufs.create();
-        buf.writeLong(runKey); // 【1.20】这一扇门
-        buf.writeUtf("master", 32);
-        buf.writeBoolean(next);
-        ClientPlayNetworking.send(SmoothLift.SET_PSD_TONE_SWITCH_CHANNEL, buf);
-        setStatus("已把这一串屏蔽门的屏蔽门提示音总开关" + (next ? "打开" : "关闭"));
-        Level level = mcLevel();
-        if (level != null) {
-            EscalatorSpeedManager.applyClientPsdDoorLocal(level.dimension(), runKey,
-                    t -> t.withHelp(next));
-        }
-        init();
     }
 
     // ------------------------------------------------------------------
@@ -1973,10 +1926,6 @@ public class PsdToneSetupScreen extends Screen {
                 level == null ? EscalatorSpeedData.PsdToneAudio.NONE
                         : EscalatorSpeedManager.getClientPsdTone(level, runKey);
         return "open".equals(which) ? tone.open() : tone.close();
-    }
-
-    private boolean isCurrently(String which, String value) {
-        return value.equals(currentValue(mcLevel(), which));
     }
 
     /** 点列表里某一行：开关行 → 切换**这一扇门**的子开关；待导入行 → 先导入再设为这一项；否则设为该 id。 */

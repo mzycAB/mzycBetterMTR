@@ -35,7 +35,10 @@ public class PsdCurvePresetScreen extends Screen {
             "mtr:platform_na_2_slab",
             "mtr:platform_uk_1",
             "mtr:platform_uk_1_indented",
-            "mtr:platform_uk_1_slab"
+            "mtr:platform_uk_1_slab",
+            // 【1.47.1204】mzycTransit 内嵌的南昌地铁站台（没装 mzycTransit 时被 blockExists 过滤掉）
+            "nanchangmetro:platform",
+            "nanchangmetro:platform_indented"
     };
     private static final int ROW = 20;
     /** 行距（标题固定 y=10、内容从 y=34 起下移；底部按钮与 PsdToneSetupScreen 的返回/刷新同一相对位置）。 */
@@ -43,7 +46,7 @@ public class PsdCurvePresetScreen extends Screen {
     private static final int CONTENT_TOP = 34;
     private static final int MAX_VISIBLE = 8;
 
-    /** 三个类型下拉框左侧的 MTR 物品缩略图（下标 = TYPE_NONE/PSD1/PSD2/APG）。 */
+    /** 三个类型下拉框左侧的物品缩略图（下标 = TYPE_NONE/PSD1/PSD2/APG；NCM 走真实物品图标，见 drawStyleIcon）。 */
     private static final ResourceLocation[] DOOR_ICONS = {
             null,
             new ResourceLocation("mtr", "textures/item/psd_door_1.png"),
@@ -62,6 +65,15 @@ public class PsdCurvePresetScreen extends Screen {
             new ResourceLocation("mtr", "textures/item/psd_glass_end_2.png"),
             new ResourceLocation("mtr", "textures/item/apg_glass_end.png")
     };
+    /** 南昌地铁样式的缩略图 = mzycTransit 里对应物品的真实图标（3D 物品模型，不是贴图集）。 */
+    private static final String[] NCM_DOOR_ITEM = {"nanchangmetro:ncm_psd_door"};
+    private static final String[] NCM_GLASS_ITEM = {"nanchangmetro:ncm_psd_glass"};
+    private static final String[] NCM_CORNER_ITEM = {"nanchangmetro:ncm_psd_glass_end"};
+
+    /** mzycTransit 是否已安装（以南昌地铁屏蔽门方块是否注册为准）。 */
+    private static boolean ncmStyleAvailable() {
+        return blockExists("nanchangmetro:psd_door_ncm");
+    }
 
     private static final int DD_NONE = -1;
     private static final int DD_PLATFORM = 0;
@@ -92,6 +104,9 @@ public class PsdCurvePresetScreen extends Screen {
     private Button specialMapBtn;
     private int openDropdown = DD_NONE;
     private int dropdownScroll;
+    /** 展开下拉框前的选择快照：未选中任何项就关闭时恢复，保持原来的选择而不是落回「无」。 */
+    private String snapPlatformBlock;
+    private int snapDoorType, snapGlassType, snapCornerStyle, snapEndType;
     private String error = "";
     /** 下拉框打开时临时清空被遮住控件的文字（渲染结束还原），防止底层按钮/输入框文字穿透到列表上方。 */
     private final java.util.Map<Button, Component> hiddenMessages = new java.util.IdentityHashMap<>();
@@ -156,12 +171,45 @@ public class PsdCurvePresetScreen extends Screen {
         };
     }
 
+    private void snapshotSelection() {
+        snapPlatformBlock = preset.platformBlock;
+        snapDoorType = preset.doorType;
+        snapGlassType = preset.glassType;
+        snapCornerStyle = preset.cornerStyle;
+        snapEndType = preset.endType;
+    }
+
+    private void restoreSelection() {
+        if (snapPlatformBlock != null || openDropdown != DD_NONE) {
+            preset.platformBlock = snapPlatformBlock == null ? "" : snapPlatformBlock;
+            preset.doorType = snapDoorType;
+            preset.glassType = snapGlassType;
+            preset.cornerStyle = snapCornerStyle;
+            preset.endType = snapEndType;
+        }
+    }
+
+    private void openDropdown(int which) {
+        if (openDropdown != DD_NONE) {
+            restoreSelection();
+        }
+        openDropdown = which;
+        dropdownScroll = 0;
+        snapshotSelection();
+    }
+
+    /** 关闭下拉框但不改变当前选择。 */
+    private void closeDropdown() {
+        restoreSelection();
+        openDropdown = DD_NONE;
+        dropdownScroll = 0;
+    }
+
     private void toggleDropdown(int which) {
         if (openDropdown == which) {
-            openDropdown = DD_NONE;
+            closeDropdown();
         } else {
-            openDropdown = which;
-            dropdownScroll = 0;
+            openDropdown(which);
         }
     }
 
@@ -170,8 +218,9 @@ public class PsdCurvePresetScreen extends Screen {
         if (which == DD_PLATFORM) {
             list.addAll(platformOptions);
         } else if (which == DD_DOOR || which == DD_GLASS || which == DD_END) {
-            // 转角下拉框与门/玻璃一样 4 项：无 / PSD 1代 / PSD 2代 / APG 半高
-            for (int v = 0; v < 4; v++) {
+            // 转角下拉框与门/玻璃一样：无 / PSD 1代 / PSD 2代 / APG 半高 /（装了 mzycTransit 时）南昌地铁
+            final int count = ncmStyleAvailable() ? 5 : 4;
+            for (int v = 0; v < count; v++) {
                 list.add(PsdCurvePreset.typeName(v));
             }
         }
@@ -412,11 +461,40 @@ public class PsdCurvePresetScreen extends Screen {
         }
     }
 
+    private static ItemStack itemIcon(String id) {
+        ResourceLocation rl = ResourceLocation.tryParse(id);
+        if (rl == null || !BuiltInRegistries.ITEM.containsKey(rl)) {
+            return ItemStack.EMPTY;
+        }
+        try {
+            return new ItemStack(BuiltInRegistries.ITEM.get(rl));
+        } catch (Throwable t) {
+            return ItemStack.EMPTY;
+        }
+    }
+
+    /**
+     * 样式下拉框左侧缩略图：南昌地铁（TYPE_NCM）用 mzycTransit 对应物品的真实物品图标
+     * （gpbmtt.png 是 3D 模型的 UV 贴图集，直接当平面图标画出来是错的）；其余沿用 MTR 平面图标。
+     */
+    private static void drawStyleIcon(GuiGraphics g, int which, int value, int x, int y) {
+        if (value == PsdCurvePreset.TYPE_NCM) {
+            final String id = which == DD_DOOR ? NCM_DOOR_ITEM[0]
+                    : which == DD_GLASS ? NCM_GLASS_ITEM[0] : NCM_CORNER_ITEM[0];
+            ItemStack icon = itemIcon(id);
+            if (!icon.isEmpty()) {
+                g.renderItem(icon, x, y);
+            }
+            return;
+        }
+        drawFlatIcon(g, typeIcon(which, value), x, y);
+    }
+
     private void drawTypeButton(GuiGraphics g, int which, int value, Button btn) {
         if (btn == null) {
             return;
         }
-        drawFlatIcon(g, typeIcon(which, value), btn.getX() + 2, btn.getY() + 2);
+        drawStyleIcon(g, which, value, btn.getX() + 2, btn.getY() + 2);
         g.drawString(this.font, PsdCurvePreset.typeName(value), btn.getX() + 20, btn.getY() + 6, 0xFFFFFF, false);
         g.drawString(this.font, openDropdown == which ? "▲" : "▼",
                 btn.getX() + btn.getWidth() - 9, btn.getY() + 6, 0xE0E0E0, false);
@@ -444,20 +522,35 @@ public class PsdCurvePresetScreen extends Screen {
             if (row >= 0) {
                 selectOption(openDropdown, row);
                 openDropdown = DD_NONE;
+                dropdownScroll = 0;
+                snapshotSelection();
                 return true;
             }
-            // 点其他下拉按钮：直接切换到那个下拉框；点同一个：收起
+            // 点其他下拉按钮：直接切换到那个下拉框；点同一个或空白处：收起且保持原选择
             for (int which = DD_PLATFORM; which <= DD_END; which++) {
                 Button b = buttonFor(which);
                 if (b != null && b.isMouseOver(mouseX, mouseY)) {
-                    openDropdown = (openDropdown == which) ? DD_NONE : which;
-                    dropdownScroll = 0;
+                    if (openDropdown == which) {
+                        closeDropdown();
+                    } else {
+                        openDropdown(which);
+                    }
                     return true;
                 }
             }
-            openDropdown = DD_NONE;
+            closeDropdown();
+            return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (openDropdown != DD_NONE && keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) {
+            closeDropdown();
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     private static String trimNumber(double v) {
@@ -645,39 +738,47 @@ public class PsdCurvePresetScreen extends Screen {
                 final int dw = platformBtn != null ? platformBtn.getWidth() : btn.getWidth();
                 final int shown = Math.min(MAX_VISIBLE, opts.size() - dropdownScroll);
                 g.flush();
-                for (int r = 0; r < shown; r++) {
-                    final int ry = dy + r * ROW;
-                    final boolean hover = mouseX >= dx && mouseX < dx + dw && mouseY >= ry && mouseY < ry + ROW;
-                    g.fill(dx, ry, dx + dw, ry + ROW - 1, hover ? 0xFF2A5A80 : 0xFF14141E);
-                    g.fill(dx, ry + ROW - 1, dx + dw, ry + ROW, 0xFF505050);
-                }
-                final int maxScroll = Math.max(0, opts.size() - MAX_VISIBLE);
-                if (maxScroll > 0) {
-                    final int trackX = dx + dw - 5;
-                    final int trackY = dy;
-                    final int trackH = MAX_VISIBLE * ROW;
-                    g.fill(trackX, trackY, trackX + 3, trackY + trackH, 0xFF303038);
-                    final int thumbH = Math.max(16, trackH * MAX_VISIBLE / opts.size());
-                    final int thumbY = trackY + (trackH - thumbH) * dropdownScroll / maxScroll;
-                    g.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, 0xFFB0B0C0);
-                }
-                g.flush();
-                for (int r = 0; r < shown; r++) {
-                    final int i = dropdownScroll + r;
-                    final int ry = dy + r * ROW;
-                    if (openDropdown == DD_PLATFORM) {
-                        String id = opts.get(i);
-                        ItemStack icon = blockIcon(id);
-                        if (!icon.isEmpty()) {
-                            g.renderItem(icon, dx + 3, ry + 2);
-                        }
-                        g.drawString(this.font, platformName(id), dx + 23, ry + 6, 0xFFFFFF, false);
-                    } else {
-                        drawFlatIcon(g, typeIcon(openDropdown, styleValueForRow(openDropdown, i)), dx + 3, ry + 2);
-                        g.drawString(this.font, opts.get(i), dx + 22, ry + 6, 0xFFFFFF, false);
+                // 物品图标走 ItemRenderer，会按 z=150 立即提交并写入深度；普通 gui fill 在 z=0 会被深度测试挡掉，
+                // 导致下层南昌物品图标穿透下拉框。把整个下拉层抬到物品图标之上再绘制。
+                g.pose().pushPose();
+                g.pose().translate(0.0F, 0.0F, 300.0F);
+                try {
+                    for (int r = 0; r < shown; r++) {
+                        final int ry = dy + r * ROW;
+                        final boolean hover = mouseX >= dx && mouseX < dx + dw && mouseY >= ry && mouseY < ry + ROW;
+                        g.fill(dx, ry, dx + dw, ry + ROW - 1, hover ? 0xFF2A5A80 : 0xFF14141E);
+                        g.fill(dx, ry + ROW - 1, dx + dw, ry + ROW, 0xFF505050);
                     }
+                    final int maxScroll = Math.max(0, opts.size() - MAX_VISIBLE);
+                    if (maxScroll > 0) {
+                        final int trackX = dx + dw - 5;
+                        final int trackY = dy;
+                        final int trackH = MAX_VISIBLE * ROW;
+                        g.fill(trackX, trackY, trackX + 3, trackY + trackH, 0xFF303038);
+                        final int thumbH = Math.max(16, trackH * MAX_VISIBLE / opts.size());
+                        final int thumbY = trackY + (trackH - thumbH) * dropdownScroll / maxScroll;
+                        g.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, 0xFFB0B0C0);
+                    }
+                    g.flush();
+                    for (int r = 0; r < shown; r++) {
+                        final int i = dropdownScroll + r;
+                        final int ry = dy + r * ROW;
+                        if (openDropdown == DD_PLATFORM) {
+                            String id = opts.get(i);
+                            ItemStack icon = blockIcon(id);
+                            if (!icon.isEmpty()) {
+                                g.renderItem(icon, dx + 3, ry + 2);
+                            }
+                            g.drawString(this.font, platformName(id), dx + 23, ry + 6, 0xFFFFFF, false);
+                        } else {
+                            drawStyleIcon(g, openDropdown, styleValueForRow(openDropdown, i), dx + 3, ry + 2);
+                            g.drawString(this.font, opts.get(i), dx + 22, ry + 6, 0xFFFFFF, false);
+                        }
+                    }
+                    g.flush();
+                } finally {
+                    g.pose().popPose();
                 }
-                g.flush();
             }
         }
         if (error != null && !error.isEmpty()) {

@@ -13,6 +13,18 @@ base {
 	archivesName = project.archives_base_name
 }
 
+// jar 文件名与模组内部版本号分离：文件名自动取 mod_version 前两段（如 1.47.1204 -> 1.47），
+// gradle.properties / fabric.mod.json 的版本号保持不变。
+// 注意 Loom 在 afterEvaluate 阶段会重写 remapJar 的 archiveFileName，所以这里也必须放进 afterEvaluate 且在其后执行。
+afterEvaluate {
+	def customJarName = "mzycBetterMTR-Fabric-${project.minecraft_version}-${project.mod_version.toString().split('\\.').take(2).join('.')}.jar"
+	def libsDir = project.layout.buildDirectory.dir('libs')
+	tasks.named('remapJar') { t ->
+		t.archiveFileName.set(customJarName)
+		t.destinationDirectory.set(libsDir)
+	}
+}
+
 loom {
 	splitEnvironmentSourceSets()
 	accessWidenerPath = file("src/main/resources/smoothlift.accesswidener")

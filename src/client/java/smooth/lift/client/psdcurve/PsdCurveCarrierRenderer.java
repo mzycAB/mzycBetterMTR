@@ -87,6 +87,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
 
         // 1) 屏蔽门模块
         if (be.modules != null) {
+            final PsdCurveBend.Curve curve = PsdCurveBend.curveFor(run);
             for (int idx : be.modules) {
                 if (idx < 0 || idx >= run.modules.size()) {
                     continue;
@@ -110,9 +111,12 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
                 ps.translate(rx - bp.getX(), m.y - bp.getY(), rz - bp.getZ());
                 float yaw = (float) Math.toDegrees(Math.atan2(-m.tz, m.tx));
                 ps.mulPose(Axis.YP.rotationDegrees(yaw));
-                drawModule(ps, buffers, run, idx, m, open, packedLight, platformId);
-                if (m.kind == PsdCurveRun.KIND_GLASS && (!run.beamForm || m.style == PsdCurvePreset.TYPE_APG)) {
-                    drawGlassDoorJointPosts(ps, buffers, run, m, packedLight);
+                // 【v17】玻璃 / 吊板 / 动态内容改用沿轨道的真曲线几何；门扇仍用原 buffers 直摆。
+                final MultiBufferSource curved = PsdCurveBend.wrap(buffers, run, curve, idx, m, ps);
+                drawModule(ps, buffers, curved, run, idx, m, open, partialTick, packedLight, platformId);
+                if (m.kind == PsdCurveRun.KIND_GLASS && m.style != PsdCurvePreset.TYPE_NCM
+                        && (!run.beamForm || m.style == PsdCurvePreset.TYPE_APG)) {
+                    drawGlassDoorJointPosts(ps, buffers, run, idx, m, packedLight);
                 }
                 ps.popPose();
             }
@@ -155,26 +159,36 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
         return gap > 0.001F && gap < 1.5F ? gap : 0.0F;
     }
 
-    private static void drawModule(PoseStack ps, MultiBufferSource buffers, PsdCurveRun run, int idx,
-                                   PsdCurveRun.Module m, float open, int light, long platformId) {
+    private static void drawModule(PoseStack ps, MultiBufferSource buffers, MultiBufferSource curved,
+                                   PsdCurveRun run, int idx,
+                                   PsdCurveRun.Module m, float open, float partialTick, int light, long platformId) {
+        // 【1.47.1204】南昌地铁高屏蔽门样式：整块模块（门/玻璃/转角 + 吊板 + 站名牌/方向牌/线路图/色带）
+        // 全部交给 mzycTransit 的桥接渲染；没装 mzycTransit 时跳过（不留 MTR 风格的半截模型）。
+        final int ncmStyle = m.kind == PsdCurveRun.KIND_END ? run.preset.cornerStyle : m.style;
+        if (ncmStyle == PsdCurvePreset.TYPE_NCM) {
+            NcmCurveCompat.renderModule(ps, buffers, run, idx, m, open, partialTick, light, platformId);
+            return;
+        }
+        final MultiBufferSource body = curved != null ? curved : buffers;
+        final boolean selfContent = idx < PsdCurveBend.contentCount(run);
         boolean apg;
         switch (m.kind) {
             case PsdCurveRun.KIND_DOOR -> {
                 apg = m.style == PsdCurvePreset.TYPE_APG;
                 if (!run.beamForm || apg) {
-                    drawDoor(ps, buffers, m.style, open, light);
+                    drawDoor(ps, buffers, m.style, open, light); // 门扇保持直线，用原相机位姿
                     if (apg) {
                         // APG 门灯：门扇外侧顶部、紧邻 APG 玻璃/尾端一侧
-                        drawApgDoorLights(ps, buffers, run, m, open, light);
+                        drawApgDoorLights(ps, buffers, run, idx, m, open, light);
                     }
                 }
             }
             case PsdCurveRun.KIND_GLASS -> {
                 apg = m.style == PsdCurvePreset.TYPE_APG;
                 if (!run.beamForm || apg) {
-                    drawGlass(ps, buffers, run, idx, m, light);
+                    drawGlass(ps, body, run, idx, m, light);
                     if (apg && run.preset.glassJoined) {
-                        drawApgBoard(ps, buffers, run, idx, m, light, platformId);
+                        drawApgBoard(ps, body, run, idx, m, light, platformId);
                     }
                 }
             }
@@ -189,7 +203,7 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
         // 非 APG 的 PSD 线在门/玻璃上方有 1 格高的顶部檐口（psd_top），逐格平铺
         if (!apg) {
             final float beamW = Math.max(0.5F, m.width);
-            drawTopBeam(ps, buffers, beamW, light, run.beamForm);
+            drawTopBeam(ps, body, beamW, light, run.beamForm);
             // 【修订】按实际墙面顺序找下一节，而不是简单 idx+1：布局把内容模块放前面、起点/终点 END 追加在末尾。
             // 起点 END 的下一节是第一块内容；最后一块内容的下一节是终点 END；最后内容绝不能跨整条墙连到起点 END。
             final PsdCurveRun.Module next = visualNextModule(run, idx);
@@ -198,24 +212,29 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
                         ? next.style == PsdCurvePreset.TYPE_APG
                         : run.preset.cornerStyle == PsdCurvePreset.TYPE_APG;
                 if (!nextApg) {
-                    drawBeamBendFill(ps, buffers, m, next, beamW, Math.max(0.5F, next.width), light, run.beamForm);
+                    final boolean bothCurved = selfContent && next.kind != PsdCurveRun.KIND_END;
+                    // 【v17】连续内容模块的吊板已按同一条曲线无缝弯曲，不再画直板楔形补角；
+                    // 内容↔首尾转角（转角未弯曲）仍按原直板补缝。
+                    if (!bothCurved) {
+                        drawBeamBendFill(ps, buffers, m, next, beamW, Math.max(0.5F, next.width), light, run.beamForm);
+                    }
                 }
             }
             // MTR 原生吊板底部线路色带（同类型连续模块之间不断开，只有门/玻璃交界才允许断开）
-            drawBeamColorStrip(ps, buffers, run, idx, m, beamW, light, platformId);
+            drawBeamColorStrip(ps, body, run, idx, m, beamW, light, platformId);
             // 门上方吊板底部的小门灯（随门开合切换 light_on / light_off）
             if (m.kind == PsdCurveRun.KIND_DOOR) {
-                drawDoorIndicatorLight(ps, buffers, open, light, run.beamForm ? PERSISTENT_OFFSET : 0.0F);
+                drawDoorIndicatorLight(ps, body, open, light, run.beamForm ? PERSISTENT_OFFSET : 0.0F);
             }
             // 【修订】吊板内容（门缝 / 玻璃缝分开设定）：
             // - 「不刷在一起」时门上方吊板仍显示目的地（内容为全部/目的地），只是玻璃吊板不显示；
             // - 玻璃上方吊板只在刷在一起时显示（内容为全部/线路图）；
             // - 内容选「无」/与模块类型不匹配时不显示。
             if (nonApgBeamDisplayAllowed(run, m)) {
-                drawTopBeamDisplay(ps, buffers, run, idx, light, platformId);
+                drawTopBeamDisplay(ps, body, run, idx, light, platformId);
             }
             // 吊板模块接缝：连续玻璃（刷在一起）内部不画，门/玻璃交界与不刷在一起处画细竖缝
-            drawBeamSeams(ps, buffers, run, idx, m, beamW, light);
+            drawBeamSeams(ps, body, run, idx, m, beamW, light);
         } else if (m.kind != PsdCurveRun.KIND_DOOR) {
             // APG 半高玻璃/尾端的顶部压条也需要按真实相邻顺序补转角；门扇顶部不是这种压条，跳过。
             final PsdCurveRun.Module next = visualNextModule(run, idx);
@@ -223,7 +242,8 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
                 final boolean nextApg = next.kind == PsdCurveRun.KIND_END
                         ? run.preset.cornerStyle == PsdCurvePreset.TYPE_APG
                         : next.style == PsdCurvePreset.TYPE_APG;
-                if (nextApg) {
+                final boolean bothCurved = selfContent && next.kind != PsdCurveRun.KIND_END;
+                if (nextApg && !bothCurved) {
                     drawApgCapBendFill(ps, buffers, m, next, Math.max(0.5F, m.width),
                             Math.max(0.5F, next.width), light);
                 }
@@ -264,6 +284,31 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
         final PsdCurveRun.Module current = run.modules.get(idx);
         if (current.kind == PsdCurveRun.KIND_END && current.style == PsdCurvePreset.END_LEFT) {
             return run.modules.get(0);
+        }
+        return null;
+    }
+
+    /** 墙面顺序里的上一节（与 {@link #visualNextModule} 对称，O(1)）。 */
+    private static PsdCurveRun.Module visualPrevModule(PsdCurveRun run, int idx) {
+        final int content = contentModuleCount(run);
+        if (content <= 0 || idx < 0 || idx >= run.modules.size()) {
+            return null;
+        }
+        if (idx > 0 && idx < content) {
+            return run.modules.get(idx - 1);
+        }
+        if (idx == 0) {
+            for (int i = run.modules.size() - 1; i >= content; i--) {
+                PsdCurveRun.Module end = run.modules.get(i);
+                if (end.kind == PsdCurveRun.KIND_END && end.style == PsdCurvePreset.END_LEFT) {
+                    return end;
+                }
+            }
+            return null;
+        }
+        final PsdCurveRun.Module current = run.modules.get(idx);
+        if (current.kind == PsdCurveRun.KIND_END && current.style == PsdCurvePreset.END_RIGHT) {
+            return run.modules.get(content - 1);
         }
         return null;
     }
@@ -712,10 +757,15 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
      * 弯曲轨道上各模块沿各自切线摆放，交界会张开楔形缝；只检查旁边有没有门会漏掉独立玻璃之间的缝。
      */
     private static void drawGlassDoorJointPosts(PoseStack ps, MultiBufferSource buffers, PsdCurveRun run,
-                                                PsdCurveRun.Module glass, int light) {
+                                                int glassIdx, PsdCurveRun.Module glass, int light) {
         if (glass.style == PsdCurvePreset.TYPE_NONE) {
             return;
         }
+        final int contentCount = PsdCurveBend.contentCount(run);
+        // 【v17】连续内容玻璃已沿同一条曲线真实弯曲，相邻玻璃在共用边界上严丝合缝，
+        // 不再需要「独立玻璃不刷在一起」的直板楔形补片/封缝片。
+        final boolean selfCurvedGlass = glass.kind == PsdCurveRun.KIND_GLASS
+                && glassIdx >= 0 && glassIdx < contentCount && contentCount >= 2;
         for (int dir = -1; dir <= 1; dir += 2) {
             final float lx = dir * Math.max(0.5F, glass.width * 0.5F);
             final float ex = glass.x + glass.tx * lx;
@@ -725,32 +775,32 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
             float nearestWorldX = ex, nearestWorldZ = ez;
             PsdCurveRun.Module nearestModule = null;
             double bestDistSq = 0.75D * 0.75D;
-            for (PsdCurveRun.Module d : run.modules) {
-                final boolean doorJoint = d.kind == PsdCurveRun.KIND_DOOR;
-                // 独立玻璃之间的补柱只用于全高 PSD 玻璃：APG 半高玻璃「不刷在一起」本身每格就是带框整幅贴图，
-                // 再补封缝片/桥面会在一格玻璃之间多出几根 psd_side_light 杆子。
-                final boolean independentJoint = !run.preset.glassJoined && d != glass
+            // 【性能】只检查墙面顺序上该侧的直接邻居（原来每个玻璃都线性扫全 run.modules，
+            // 长门串 O(n²)，是弯曲玻璃掉帧的主要来源之一）。
+            final PsdCurveRun.Module cand = dir < 0 ? visualPrevModule(run, glassIdx) : visualNextModule(run, glassIdx);
+            if (cand != null) {
+                final boolean doorJoint = cand.kind == PsdCurveRun.KIND_DOOR;
+                final boolean independentJoint = !run.preset.glassJoined && cand != glass
                         && glass.style != PsdCurvePreset.TYPE_APG
-                        && ((d.kind == PsdCurveRun.KIND_GLASS && d.style != PsdCurvePreset.TYPE_NONE
-                                && d.style != PsdCurvePreset.TYPE_APG)
-                        || d.kind == PsdCurveRun.KIND_END);
-                if (!doorJoint && !independentJoint) {
-                    continue;
-                }
-                final float hw = Math.max(0.5F, d.width * 0.5F);
-                for (int s = -1; s <= 1; s += 2) {
-                    final float wx = d.x + d.tx * (s * hw);
-                    final float wz = d.z + d.tz * (s * hw);
-                    final float dx = wx - ex;
-                    final float dz = wz - ez;
-                    final double distSq = (double) dx * dx + (double) dz * dz;
-                    if (distSq <= bestDistSq) {
-                        bestDistSq = distSq;
-                        nearestLocalX = (wx - glass.x) * glass.tx + (wz - glass.z) * glass.tz;
-                        nearestWorldX = wx;
-                        nearestWorldZ = wz;
-                        nearestModule = d;
-                        nearJoint = true;
+                        && ((cand.kind == PsdCurveRun.KIND_GLASS && cand.style != PsdCurvePreset.TYPE_NONE
+                                && cand.style != PsdCurvePreset.TYPE_APG && !selfCurvedGlass)
+                        || cand.kind == PsdCurveRun.KIND_END);
+                if (doorJoint || independentJoint) {
+                    final float hw = Math.max(0.5F, cand.width * 0.5F);
+                    for (int s = -1; s <= 1; s += 2) {
+                        final float wx = cand.x + cand.tx * (s * hw);
+                        final float wz = cand.z + cand.tz * (s * hw);
+                        final float dx = wx - ex;
+                        final float dz = wz - ez;
+                        final double distSq = (double) dx * dx + (double) dz * dz;
+                        if (distSq <= bestDistSq) {
+                            bestDistSq = distSq;
+                            nearestLocalX = (wx - glass.x) * glass.tx + (wz - glass.z) * glass.tz;
+                            nearestWorldX = wx;
+                            nearestWorldZ = wz;
+                            nearestModule = cand;
+                            nearJoint = true;
+                        }
                     }
                 }
             }
@@ -982,29 +1032,28 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
     }
 
     /** 门模块局部 side 端是否紧贴 APG 玻璃或 APG 尾端（MTR RenderPSDAPGDoor 门灯的显示条件：相邻方块为 BlockAPGGlass / BlockAPGGlassEnd）。 */
-    private static boolean apgGlassAtSide(PsdCurveRun run, PsdCurveRun.Module door, int side) {
+    private static boolean apgGlassAtSide(PsdCurveRun run, int idx, PsdCurveRun.Module door, int side) {
+        final PsdCurveRun.Module n = side < 0 ? visualPrevModule(run, idx) : visualNextModule(run, idx);
+        if (n == null) {
+            return false;
+        }
+        final boolean apgEnd = run.preset.cornerStyle == PsdCurvePreset.TYPE_APG;
+        final boolean ok = (n.kind == PsdCurveRun.KIND_GLASS && n.style == PsdCurvePreset.TYPE_APG)
+                || (n.kind == PsdCurveRun.KIND_END && apgEnd);
+        if (!ok) {
+            return false;
+        }
         final float hw = Math.max(0.5F, door.width * 0.5F);
         final float ex = door.x + door.tx * side * hw;
         final float ez = door.z + door.tz * side * hw;
-        final boolean apgEnd = run.preset.cornerStyle == PsdCurvePreset.TYPE_APG;
-        for (PsdCurveRun.Module n : run.modules) {
-            if (n == door) {
-                continue;
-            }
-            final boolean ok = (n.kind == PsdCurveRun.KIND_GLASS && n.style == PsdCurvePreset.TYPE_APG)
-                    || (n.kind == PsdCurveRun.KIND_END && apgEnd);
-            if (!ok) {
-                continue;
-            }
-            final float nhw = Math.max(0.5F, n.width * 0.5F);
-            for (int s = -1; s <= 1; s += 2) {
-                final float nx = n.x + n.tx * s * nhw;
-                final float nz = n.z + n.tz * s * nhw;
-                final float dx = nx - ex;
-                final float dz = nz - ez;
-                if ((double) dx * dx + (double) dz * dz <= 0.75D * 0.75D) {
-                    return true;
-                }
+        final float nhw = Math.max(0.5F, n.width * 0.5F);
+        for (int s = -1; s <= 1; s += 2) {
+            final float nx = n.x + n.tx * s * nhw;
+            final float nz = n.z + n.tz * s * nhw;
+            final float dx = nx - ex;
+            final float dz = nz - ez;
+            if ((double) dx * dx + (double) dz * dz <= 0.75D * 0.75D) {
+                return true;
             }
         }
         return false;
@@ -1016,12 +1065,12 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
      * 位置固定在门框角上，不随门扇滑动。
      */
     private static void drawApgDoorLights(PoseStack ps, MultiBufferSource buffers, PsdCurveRun run,
-                                          PsdCurveRun.Module door, float open, int light) {
+                                          int idx, PsdCurveRun.Module door, float open, int light) {
         final boolean on = open > 0.001F;
         final ResourceLocation lampTex = tex(on ? "apg_door_light_on" : "apg_door_light_off");
         final int lampLight = on ? 0xF000F0 : light;
         for (int side = -1; side <= 1; side += 2) {
-            if (!apgGlassAtSide(run, door, side)) {
+            if (!apgGlassAtSide(run, idx, door, side)) {
                 continue;
             }
             // 左扇在 -X、贴 -X 外缘；右扇在 +X、贴 +X 外缘。
@@ -1883,6 +1932,13 @@ public class PsdCurveCarrierRenderer implements BlockEntityRenderer<PsdCurveCarr
     private static String[] platformTextureIds(String blockId) {
         ResourceLocation rl = ResourceLocation.tryParse(blockId == null ? "" : blockId);
         String path = rl == null ? "" : rl.getPath();
+        // 【1.47.1204】mzycTransit 的南昌地铁站台方块（nanchangmetro:platform / platform_indented）：
+        // 与 platform_ncm_door*.json 模型同一套贴图（顶面 platform_na_2 + 石头侧面 / 石砖内缩面）。
+        if (rl != null && "nanchangmetro".equals(rl.getNamespace())) {
+            if ("platform".equals(path) || "platform_indented".equals(path)) {
+                return new String[]{"nanchangmetro:block/platform_na_2", "minecraft:block/stone", "minecraft:block/stone_bricks"};
+            }
+        }
         if (path.startsWith("platform_na_1")) {
             return new String[]{"mtr:block/platform_na_1", "minecraft:block/stone", "minecraft:block/stone_bricks"};
         }

@@ -94,6 +94,16 @@ public class PsdCurveCarrierBlock extends BaseEntityBlock {
         return PsdCurveShapes.collisionShape(level, pos);
     }
 
+    /**
+     * 与方块版南昌吊板（BlockNanchangPSDDiaoban）一致：不让天空光从薄载体格整柱无衰减直穿。
+     * 载体碰撞形状不是整格且带 noOcclusion，默认 propagatesSkylightDown=true 会让门串下方锚点格
+     * 也拿到接近满格的天空光，进而把曲面吊板照得像自发光。
+     */
+    @Override
+    public boolean propagatesSkylightDown(BlockState state, BlockGetter level, BlockPos pos) {
+        return false;
+    }
+
     @Override
     public VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         return PsdCurveShapes.collisionShape(level, pos);

@@ -16,16 +16,17 @@ import net.minecraft.world.level.saveddata.SavedData;
 public final class PsdCurveData extends SavedData {
 
     private static final String DATA_NAME = "smoothlift_psd_curve";
+    /** 复用同一个 Factory，避免每次碰撞形状查询都新建 Factory 对象。 */
+    private static final SavedData.Factory<PsdCurveData> FACTORY =
+            new SavedData.Factory<>(PsdCurveData::new, PsdCurveData::load,
+                    net.minecraft.util.datafix.DataFixTypes.LEVEL);
 
     public PsdCurvePreset preset = new PsdCurvePreset();
     public final List<PsdCurveRun> runs = new ArrayList<>();
     public long nextId = 1L;
 
     public static PsdCurveData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(PsdCurveData::new, PsdCurveData::load,
-                        net.minecraft.util.datafix.DataFixTypes.LEVEL),
-                DATA_NAME);
+        return server.overworld().getDataStorage().computeIfAbsent(FACTORY, DATA_NAME);
     }
 
     public static PsdCurveData load(CompoundTag tag) {

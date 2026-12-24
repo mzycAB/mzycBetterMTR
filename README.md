@@ -1,4 +1,4 @@
-# SmoothLift（mzycBetterMTR）1.46.1204
+# SmoothLift（mzycBetterMTR）1.47.1204
 
 **Minecraft 1.20.4 + Fabric**（Fabric API + Loom）
 
@@ -59,4 +59,4 @@
 
 ## 许可证
 
-MIT License（见根目录 LICENSE）。作者：mzycAB。
+MIT License（见根目录 LICENSE）。作者：mzycAB、crazyjinzai、TiZhengXie。

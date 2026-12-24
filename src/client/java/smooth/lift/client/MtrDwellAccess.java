@@ -239,13 +239,12 @@ public final class MtrDwellAccess {
     private static String lastPick = "";
 
     /**
-     * 当前绑定的 MTR 大版本：{@link #MODE_NONE}=未绑定，{@link #MODE_MTR4}=MTR4（org.mtr.*），
+     * 当前绑定的 MTR 大版本：0=未绑定，{@link #MODE_MTR4}=MTR4（org.mtr.*），
      * {@link #MODE_MTR3}=MTR3（mtr.*，3.2.2-hotfix-1）。两种实现互不共存（运行期只可能装一种），
      * 探测一次后缓存。所有「对外只读接口」都按这个 mode 分发到下面两条并列的反射绑定，
      * 调用方完全无感（签名 / 语义不变）。
      */
     private static int mode;
-    private static final int MODE_NONE = 0;
     private static final int MODE_MTR4 = 4;
     private static final int MODE_MTR3 = 3;
 

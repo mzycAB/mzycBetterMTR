@@ -7,7 +7,8 @@
 		"SlabRailMathMixin",
 		"SlabPathDataMixin",
 		"SlabRenderRailsMixin",
-		"SlabNodeRenderMixin"
+		"SlabNodeRenderMixin",
+		"SlabNodeShapeMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -73,7 +73,7 @@ public final class PsdCurve {
         BlockPos first = starts.get(player.getUUID());
         if (first == null) {
             starts.put(player.getUUID(), clicked.immutable());
-            player.displayClientMessage(Component.literal("已选择节点A（后端），请点击节点B（前端）"), true);
+            player.displayClientMessage(Component.literal("已选择后端，请点击前端"), true);
             return;
         }
         starts.remove(player.getUUID());
@@ -86,7 +86,7 @@ public final class PsdCurve {
         try {
             PsdCurveMtr.lookupRail(serverLevel, start, end, player, handle -> serverLevel.getServer().execute(() -> {
                 if (handle == null) {
-                    player.displayClientMessage(Component.literal("未找到这两个节点之间的轨道"), true);
+                    player.displayClientMessage(Component.literal("未找到这两个端点之间的轨道"), true);
                     return;
                 }
                 if (creator) {
@@ -96,7 +96,7 @@ public final class PsdCurve {
                 }
             }));
         } catch (Throwable t) {
-            player.displayClientMessage(Component.literal("未找到这两个节点之间的轨道"), true);
+            player.displayClientMessage(Component.literal("未找到这两个端点之间的轨道"), true);
         }
     }
 
@@ -147,8 +147,8 @@ public final class PsdCurve {
         run.nodeB = nodeB;
         run.side = side;
         run.preset = preset;
-        // 布局已按 v11 规则生成（站台带两端先裁到模块外缘，再按 deepPlatform 延长）
-        run.version = 12;
+        // 布局已按 v16 规则生成（玻璃沿切线排布，门按左右相邻玻璃中心连线直板摆放）
+        run.version = 16;
         run.modules.addAll(layout.modules);
 
         // 【1.43.1204 修订】站台不再放实体方块：站台带数据随门串保存，由客户端渲染成弯曲站台
@@ -344,7 +344,7 @@ public final class PsdCurve {
             run.platformStrip.clear();
             run.platformStrip.addAll(layout.platformStrip);
             run.platformWidth = layout.platformWidth;
-            run.version = 15;
+            run.version = 16;
             run.platform.clear();
             // 3) 补齐 / 重列载体方块（已有同款载体的格子直接复用）
             run.carriers.clear();
@@ -577,8 +577,8 @@ public final class PsdCurve {
                         continue;
                     }
                 }
-                if (run.version < 15 && server.getTickCount() % 100 == 0) {
-                    // v14→v15：基准整体回退 1 格，旧门串自动按新算法重建一次；每 5 秒尝试，区块/轨道未就绪则下次再试。
+                if (run.version < 16 && server.getTickCount() % 100 == 0) {
+                    // 升到 v16：旧门串自动按新算法重建一次（玻璃沿曲线切线、门按左右相邻玻璃中心连线直板摆放）；每 5 秒尝试，区块/轨道未就绪则下次再试。
                     autoRebuildRun(server, lvl, run);
                 }
             }
@@ -592,8 +592,8 @@ public final class PsdCurve {
     }
 
     /**
-     * v15：按当前预设与排布算法重建一条旧门串（异步查轨道，回到主线程重建）。
-     * 成功后版本升到 15；查不到轨道或区块未加载则保持旧版本，5 秒后重试。
+     * v16：按当前预设与排布算法重建一条旧门串（异步查轨道，回到主线程重建）。
+     * 成功后版本升到 16；查不到轨道或区块未加载则保持旧版本，5 秒后重试。
      */
     private static void autoRebuildRun(MinecraftServer server, ServerLevel lvl, PsdCurveRun run) {
         if (run.preset == null || !AUTO_REBUILDING.add(run.id)) {
@@ -617,7 +617,7 @@ public final class PsdCurve {
             PsdCurveMtr.lookupRail(lvl, start, end, who, handle -> server.execute(() -> {
                 try {
                     if (handle != null && rebuildRun(lvl, run, handle, start)) {
-                        run.version = 15;
+                        run.version = 16;
                         PsdCurveData data = PsdCurveData.get(server);
                         data.setDirty();
                         PsdCurveShapes.invalidate();

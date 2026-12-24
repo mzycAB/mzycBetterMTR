@@ -17,6 +17,12 @@ public final class PsdCurvePreset {
     public static final int TYPE_PSD1 = 1;
     public static final int TYPE_PSD2 = 2;
     public static final int TYPE_APG = 3;
+    /**
+     * 【1.47.1204】南昌地铁高屏蔽门样式（来自 mzycTransit 内嵌的 nanchangmetro 内容）。
+     * 该样式的模型 / 贴图 / 动态内容（站名牌、方向牌、线路图、线路色带）由 mzycTransit 的
+     * {@code NcmCurvePsdBridge} 绘制，本模组只负责排布、碰撞、开合与调用桥接。
+     */
+    public static final int TYPE_NCM = 4;
 
     /** 端点选择：END_LEFT=A/后端，END_RIGHT=B/前端，双端或无；常量名保留给 MTR 左/右收口模型使用。 */
     public static final int END_NONE = 0;
@@ -237,7 +243,7 @@ public final class PsdCurvePreset {
     }
 
     public static int clampType(int v) {
-        return v < TYPE_NONE || v > TYPE_APG ? TYPE_PSD1 : v;
+        return v < TYPE_NONE || v > TYPE_NCM ? TYPE_PSD1 : v;
     }
 
     public static int clampEnd(int v) {
@@ -249,9 +255,15 @@ public final class PsdCurvePreset {
             case TYPE_NONE -> "无";
             case TYPE_PSD2 -> "PSD 2代";
             case TYPE_APG -> "APG 半高";
+            case TYPE_NCM -> "南昌风格";
             case TYPE_PSD1 -> "PSD 1代";
             default -> "无";
         };
+    }
+
+    /** 是否为南昌地铁高屏蔽门样式（外部样式）。 */
+    public static boolean isNcm(int type) {
+        return type == TYPE_NCM;
     }
 
     /** 该类型是否是半高（APG）。 */

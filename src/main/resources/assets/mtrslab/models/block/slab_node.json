@@ -2,7 +2,7 @@
 	"parent": "block/block",
 	"textures": {
 		"particle": "mtr:block/metal",
-		"wood": "block/oak_log"
+		"wood": "minecraft:block/oak_log"
 	},
 	"elements": [
 		{
@@ -21,7 +21,7 @@
 			"from": [ 1, -7, 7 ],
 			"to": [ 2, 4, 9 ],
 			"faces": {
-				"down": { "texture": "#particle" },
+				"down": { "texture": "#particle", "cullface": "down" },
 				"up": { "texture": "#particle" },
 				"north": { "texture": "#particle" },
 				"south": { "texture": "#particle" },
@@ -33,7 +33,7 @@
 			"from": [ 14, -7, 7 ],
 			"to": [ 15, 4, 9 ],
 			"faces": {
-				"down": { "texture": "#particle" },
+				"down": { "texture": "#particle", "cullface": "down" },
 				"up": { "texture": "#particle" },
 				"north": { "texture": "#particle" },
 				"south": { "texture": "#particle" },
@@ -46,7 +46,7 @@
 			"to": [ 16, 8, 8.5 ],
 			"faces": {
 				"down": { "texture": "#particle" },
-				"up": { "texture": "#particle" },
+				"up": { "texture": "#particle", "cullface": "up" },
 				"north": { "texture": "#particle" },
 				"south": { "texture": "#particle" },
 				"east": { "texture": "#particle" },
@@ -55,3 +55,4 @@
 		}
 	]
 }
+
